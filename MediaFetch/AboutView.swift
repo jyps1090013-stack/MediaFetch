@@ -8,6 +8,8 @@ internal import SwiftUI
 import AppKit
 
 struct AboutView: View {
+    private nonisolated static let githubURL = URL(string: "https://github.com/jyps1090013-stack/MediaFetch")!
+
     var body: some View {
         VStack(spacing: 20) {
             Image(nsImage: NSApplication.shared.applicationIconImage)
@@ -22,7 +24,7 @@ struct AboutView: View {
                 .font(.largeTitle)
                 .fontWeight(.bold)
 
-            Text("版本 1.0.0")
+            Text("版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")")
                 .foregroundColor(.secondary)
 
             Divider()
@@ -39,9 +41,7 @@ struct AboutView: View {
 
             HStack {
                 Button {
-                    NSWorkspace.shared.open(
-                        URL(string: "https://github.com/jyps1090013-stack/MediaFetch")!
-                    )
+                    NSWorkspace.shared.open(Self.githubURL)
                 } label: {
                     Label("GitHub", systemImage: "link")
                 }

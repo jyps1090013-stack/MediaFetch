@@ -1,8 +1,3 @@
-//
-//  DownloadManager.swift
-//  MediaFetch
-//
-//  Created by 小睡睡 on 2026/7/8.
 import Foundation
 internal import SwiftUI
 import Combine
@@ -18,10 +13,86 @@ class DownloadManager: ObservableObject {
     @Published var isYtdlpReady: Bool = false
     @Published var isFFmpegReady: Bool = false
 
+    // MARK: - Legacy defaults migration
+
+    // Tool status lives exclusively in `ToolManager.shared.status`; this class no longer
+    // stores its own copy.
+
+    private static let legacyDefaultsDomain = "com.xiaoshui.YouTube-Downloader"
+    private static let didMigrateLegacyDefaultsKey = "didMigrateLegacyDefaults"
+    private static let legacyDefaultsKeys = ["ytdlpPath", "ffmpegPath", "downloadPath"]
+
+    init() {
+        Self.migrateLegacyDefaultsIfNeeded()
+    }
+
+    /// One-time carry-over of `@AppStorage` values from the old bundle ID's preferences domain
+    /// (`com.xiaoshui.YouTube-Downloader`) to the current one. Existing values in the new
+    /// domain are never overwritten; a key is only copied when it is missing here.
+    private static func migrateLegacyDefaultsIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: didMigrateLegacyDefaultsKey) else { return }
+        defer { defaults.set(true, forKey: didMigrateLegacyDefaultsKey) }
+        guard let legacy = defaults.persistentDomain(forName: legacyDefaultsDomain) else { return }
+        for key in legacyDefaultsKeys {
+            guard defaults.object(forKey: key) == nil,
+                  let value = legacy[key],
+                  !(value is NSNull) else { continue }
+            defaults.set(value, forKey: key)
+        }
+    }
+
     func checkDependencies() {
-        let fm = FileManager.default
-        isYtdlpReady = fm.isExecutableFile(atPath: ytdlpPath)
-        isFFmpegReady = fm.isExecutableFile(atPath: ffmpegPath)
+        Task {
+            await verifyAllDependencies()
+        }
+    }
+
+    func verifyAllDependencies() async {
+        for tool in ToolType.allCases {
+            let path = (tool == .ytdlp) ? ytdlpPath : ffmpegPath
+            // Non-forced: a fresh cached latest version is used, no network call is made.
+            await ToolManager.shared.checkVersion(type: tool, userPath: path, force: false) { status in
+                ToolManager.shared.status[tool] = status
+            }
+            let ready: Bool
+            switch ToolManager.shared.status[tool] {
+            case .none, .some(.missing):
+                ready = false
+            default:
+                ready = true
+            }
+            if tool == .ytdlp {
+                isYtdlpReady = ready
+            } else {
+                isFFmpegReady = ready
+            }
+        }
+    }
+
+    /// The 「檢查更新」 button: always bypasses the version cache.
+    func checkToolUpdate(_ type: ToolType) {
+        Task {
+            let path = (type == .ytdlp) ? ytdlpPath : ffmpegPath
+            await ToolManager.shared.checkVersion(type: type, userPath: path, force: true) { status in
+                ToolManager.shared.status[type] = status
+            }
+        }
+    }
+
+    func performToolUpdate(_ type: ToolType) {
+        Task {
+            ToolManager.shared.status[type] = .updating(progress: 0)
+            do {
+                let path = (type == .ytdlp) ? ytdlpPath : ffmpegPath
+                try await ToolManager.shared.installOrUpdate(type: type, userPath: path) { progress in
+                    ToolManager.shared.status[type] = .updating(progress: progress)
+                }
+                await verifyAllDependencies()
+            } catch {
+                ToolManager.shared.status[type] = .error(error.localizedDescription)
+            }
+        }
     }
 
     func addTask(options: DownloadOptions, info: YTDLPVideoInfo?) {
@@ -31,7 +102,10 @@ class DownloadManager: ObservableObject {
         Task {
             do {
                 let destURL = URL(fileURLWithPath: downloadPath)
-                try await YTDLPService.startDownload(task: task, options: options, destination: destURL, ytdlpPath: ytdlpPath, ffmpegPath: ffmpegPath)
+                let actualYTDLP = ToolManager.shared.resolvePath(for: .ytdlp, userPath: ytdlpPath) ?? ytdlpPath
+                let actualFFmpeg = ToolManager.shared.resolvePath(for: .ffmpeg, userPath: ffmpegPath) ?? ffmpegPath
+                
+                try await YTDLPService.startDownload(task: task, options: options, destination: destURL, ytdlpPath: actualYTDLP, ffmpegPath: actualFFmpeg)
             } catch {
                 task.state = .failed
             }
@@ -48,12 +122,15 @@ class DownloadManager: ObservableObject {
 
         Task {
             do {
+                let actualYTDLP = ToolManager.shared.resolvePath(for: .ytdlp, userPath: ytdlpPath) ?? ytdlpPath
+                let actualFFmpeg = ToolManager.shared.resolvePath(for: .ffmpeg, userPath: ffmpegPath) ?? ffmpegPath
+                
                 try await YTDLPService.startDownload(
                     task: task,
                     options: options,
                     destination: destination,
-                    ytdlpPath: ytdlpPath,
-                    ffmpegPath: ffmpegPath,
+                    ytdlpPath: actualYTDLP,
+                    ffmpegPath: actualFFmpeg,
                     archivePath: archivePath
                 )
             } catch {

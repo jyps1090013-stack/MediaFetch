@@ -4,16 +4,27 @@
 # Xcode user-specific settings
 **/xcuserdata/
 *.xcuserstate
+*.xcscmblueprint
 
 # Build products
 build/
 DerivedData/
+*.dSYM/
+*.dSYM.zip
 
 # Swift Package Manager
 .build/
 .swiftpm/
 
+# Coverage and profiling output
+*.profraw
+*.profdata
+
+# Editor scratch files
+*.swp
+.vscode/
+.idea/
+
 # Local secrets and environment files
-.env
-.env.*
+.env*
 !.env.example
