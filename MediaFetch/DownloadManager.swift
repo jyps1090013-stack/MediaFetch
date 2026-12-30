@@ -112,6 +112,43 @@ class DownloadManager: ObservableObject {
         }
     }
 
+    /// Adds a Threads post (resolved by `ThreadsResolver`) to the same queue used by every
+    /// other download. The media URL is refreshed right before downloading because Threads'
+    /// CDN links are signed and expire.
+    func addThreadsTask(options: DownloadOptions, resolution: ThreadsResolution) {
+        let task = DownloadTask(url: options.url, info: resolution.info)
+        withAnimation { tasks.insert(task, at: 0) }
+
+        Task {
+            do {
+                let destURL = URL(fileURLWithPath: downloadPath)
+                let actualYTDLP = ToolManager.shared.resolvePath(for: .ytdlp, userPath: ytdlpPath) ?? ytdlpPath
+                let actualFFmpeg = ToolManager.shared.resolvePath(for: .ffmpeg, userPath: ffmpegPath) ?? ffmpegPath
+
+                var info = resolution.info
+                var mediaURL = resolution.mediaURL
+                if let fresh = try? await ThreadsResolver.resolve(url: options.url) {
+                    info = fresh.info
+                    mediaURL = fresh.mediaURL
+                    task.info = fresh.info
+                }
+
+                try await YTDLPService.startThreadsDownload(
+                    task: task,
+                    options: options,
+                    destination: destURL,
+                    ytdlpPath: actualYTDLP,
+                    ffmpegPath: actualFFmpeg,
+                    info: info,
+                    mediaURL: mediaURL
+                )
+            } catch {
+                task.state = .failed
+                task.appendLog("\n=== Threads 下載失敗：\(error.localizedDescription) ===")
+            }
+        }
+    }
+
     func addSubscriptionDownload(url: String, name: String, destination: URL, archivePath: String? = nil) {
         var options = DownloadOptions()
         options.url = url

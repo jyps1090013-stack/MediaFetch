@@ -281,6 +281,7 @@ struct MainView: View {
         @State private var options: DownloadOptions = DownloadOptions()
         @State private var phase: Phase = .input
         @State private var videoInfo: YTDLPVideoInfo?
+        @State private var threadsResolution: ThreadsResolution?
         @State private var isParsing = false
 
         @State private var showingErrorAlert = false
@@ -291,6 +292,7 @@ struct MainView: View {
         let cookies = ["None", "Safari", "Chrome", "Firefox", "Edge", "匯入 cookies.txt"]
         let vQualities = ["2160", "1440", "1080", "720", "480"]
         let vFormats = ["mp4", "mkv", "webm"]
+        let threadsVFormats = ["mp4", "mkv"]
         let aFormats = ["mp3", "m4a", "flac"]
         let aQualities = [
             ("0", "最佳品質"),
@@ -333,7 +335,7 @@ struct MainView: View {
                     .pickerStyle(.menu)
                     .frame(width: 120)
 
-                    TextField("貼上影片網址 (YouTube / Bilibili)...", text: $options.url)
+                    TextField("貼上影片網址 (YouTube / Bilibili / Threads)...", text: $options.url)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.large)
                         .onChange(of: options.url) { _, newValue in
@@ -406,6 +408,13 @@ struct MainView: View {
 
                     if options.isAudioOnly {
                         Picker("音訊格式", selection: $options.audioFormat) { ForEach(aFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                    } else if options.source == .threads {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Picker("格式", selection: $options.videoFormat) { ForEach(threadsVFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                            Text("Threads 貼文僅提供單一影片畫質，將下載原始 MP4；可保留 MP4 或轉封裝為 MKV（原始 H.264/AAC 不支援封裝成 WebM）。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     } else {
                         HStack {
                             Picker("最高畫質", selection: $options.videoQuality) {
@@ -419,14 +428,16 @@ struct MainView: View {
                         }
                     }
 
-                    Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
-                    Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
-                        ForEach(cookies, id: \.self) { cookie in
-                            Text(cookie).tag(cookie)
+                    if options.source != .threads {
+                        Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
+                        Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
+                            ForEach(cookies, id: \.self) { cookie in
+                                Text(cookie).tag(cookie)
+                            }
                         }
                     }
                 }
-                if options.browserCookie == "匯入 cookies.txt" {
+                if options.browserCookie == "匯入 cookies.txt" && options.source != .threads {
                     HStack {
                         Text(options.cookiesFilePath.isEmpty ? "尚未選擇 cookies.txt" : options.cookiesFilePath)
                             .font(.caption)
@@ -447,14 +458,23 @@ struct MainView: View {
                 }
 
                 HStack {
-                    Button("返回修改 URL") { withAnimation { phase = .input } }
+                    Button("返回修改 URL") {
+                        threadsResolution = nil
+                        videoInfo = nil
+                        withAnimation { phase = .input }
+                    }
                     Spacer()
                     Button("開始下載") {
-                        manager.addTask(options: options, info: videoInfo)
+                        if options.source == .threads, let resolution = threadsResolution {
+                            manager.addThreadsTask(options: options, resolution: resolution)
+                        } else {
+                            manager.addTask(options: options, info: videoInfo)
+                        }
                         isPresented = false
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .disabled(options.source == .threads && threadsResolution == nil)
                 }
             }
             .padding(20)
@@ -467,6 +487,17 @@ struct MainView: View {
         }
 
         private func autoDetectSource(url: String) {
+            threadsResolution = nil
+            if ThreadsResolver.isThreadsURL(url) {
+                options.source = .threads
+                if !threadsVFormats.contains(options.videoFormat) {
+                    options.videoFormat = "mp4"
+                }
+                return
+            }
+            if options.source == .threads {
+                options.source = .auto
+            }
             if options.source == .auto {
                 if url.contains("bilibili.com") {
                     options.source = .bilibili
@@ -480,6 +511,39 @@ struct MainView: View {
 
         private func parseVideo() {
             isParsing = true
+            threadsResolution = nil
+            let url = options.url.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Keep "Auto" honest for Threads: yt-dlp cannot parse Threads URLs itself.
+            if options.source == .auto, ThreadsResolver.isThreadsURL(url) {
+                options.source = .threads
+                if !threadsVFormats.contains(options.videoFormat) {
+                    options.videoFormat = "mp4"
+                }
+            }
+
+            if options.source == .threads {
+                // yt-dlp has no Threads extractor: resolve the public post page directly.
+                Task {
+                    do {
+                        let resolution = try await ThreadsResolver.resolve(url: url)
+                        await MainActor.run {
+                            self.threadsResolution = resolution
+                            self.videoInfo = resolution.info
+                            withAnimation { self.phase = .configure }
+                            self.isParsing = false
+                        }
+                    } catch {
+                        await MainActor.run {
+                            self.errorMessage = error.localizedDescription
+                            self.showingErrorAlert = true
+                            self.isParsing = false
+                        }
+                    }
+                }
+                return
+            }
+
             Task {
                 do {
                     let ytdlpPath = ToolManager.shared.resolvePath(for: .ytdlp, userPath: manager.ytdlpPath) ?? manager.ytdlpPath

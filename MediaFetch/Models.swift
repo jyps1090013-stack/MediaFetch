@@ -17,6 +17,7 @@ nonisolated enum VideoSource: String, CaseIterable, Identifiable, Sendable {
     case auto = "自動辨識"
     case youtube = "YouTube"
     case bilibili = "Bilibili"
+    case threads = "Threads"
 
     var id: String { self.rawValue }
 }

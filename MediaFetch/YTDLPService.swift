@@ -160,6 +160,165 @@ nonisolated final class YTDLPService {
         }.value
     }
 
+    /// Downloads a Threads video that was already resolved by `ThreadsResolver`.
+    ///
+    /// The original `startDownload` flow is intentionally untouched. yt-dlp has no Threads
+    /// extractor, so the resolver supplies the progressive MP4 URL and metadata; yt-dlp then
+    /// performs the actual download (progress, audio extraction, remuxing) from an info JSON
+    /// passed via `--load-info-json` (keeps the user-facing title/filename clean).
+    static func startThreadsDownload(
+        task: DownloadTask,
+        options: DownloadOptions,
+        destination: URL,
+        ytdlpPath: String,
+        ffmpegPath: String,
+        info: YTDLPVideoInfo,
+        mediaURL: URL
+    ) async throws {
+        if !options.isAudioOnly && options.videoFormat != "mp4" && options.videoFormat != "mkv" {
+            throw ThreadsError.unsupportedMedia("Threads 影片來源為 H.264/AAC MP4，僅支援 MP4 或 MKV 格式")
+        }
+
+        // The signed CDN URL and title are only ever written to a private temp file and
+        // never printed to the task log. `secretURL` is kept only to scrub any output
+        // yt-dlp might echo before it reaches the log shown in the UI.
+        let secretURL = mediaURL.absoluteString
+        let infoFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mediafetch-threads-\(UUID().uuidString).json")
+        var payload: [String: Any] = [
+            "_type": "video",
+            "id": info.id ?? "threads",
+            "title": info.title ?? "Threads 影片",
+            "ext": "mp4",
+            "url": mediaURL.absoluteString,
+            "webpage_url": info.webpageUrl ?? options.url,
+            "uploader": info.uploader ?? "Threads",
+            "extractor": "Threads",
+            "extractor_key": "Threads"
+        ]
+        if let thumbnail = info.thumbnailURL?.absoluteString {
+            payload["thumbnail"] = thumbnail
+        }
+        if let channel = info.channel {
+            payload["channel"] = channel
+        }
+        let infoData = try JSONSerialization.data(withJSONObject: payload, options: [])
+        try infoData.write(to: infoFile, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: infoFile.path)
+        defer { try? FileManager.default.removeItem(at: infoFile) }
+
+        let postURLForLog = info.webpageUrl ?? options.url
+
+        try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+
+            process.executableURL = URL(fileURLWithPath: ytdlpPath)
+            process.environment = toolEnvironment()
+
+            var arguments: [String] = [
+                "--load-info-json", infoFile.path,
+                "--newline",
+                "--no-warnings",
+                "--no-playlist"
+            ]
+
+            if options.isAudioOnly {
+                arguments.append(contentsOf: [
+                    "-x",
+                    "--audio-format", options.audioFormat,
+                    "--audio-quality", options.audioQuality
+                ])
+            } else if options.videoFormat != "mp4" {
+                // The single progressive source is MP4; remux to the requested container.
+                arguments.append(contentsOf: ["--remux-video", options.videoFormat])
+            }
+
+            let outputTemplate = destination.appendingPathComponent("%(title)s.%(ext)s").path
+            arguments.append(contentsOf: ["-o", outputTemplate, "--ffmpeg-location", ffmpegPath])
+
+            let logArguments = arguments.map { $0 == infoFile.path ? "<threads-info-json>" : $0 }
+            let commandLine = "yt-dlp " + logArguments.joined(separator: " ")
+            process.arguments = arguments
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+
+            await MainActor.run {
+                task.process = process
+                task.state = .downloading
+                task.log = "=== 開始下載 (Threads) ===\n貼文網址： \(postURLForLog)\n執行指令： \(commandLine)\n\n"
+            }
+
+            outPipe.fileHandleForReading.readabilityHandler = { fileHandle in
+                let data = fileHandle.availableData
+                guard !data.isEmpty, let output = String(data: data, encoding: .utf8) else { return }
+                let safeOutput = Self.redactSignedURLs(in: output, secret: secretURL)
+                Task { @MainActor in
+                    task.appendLog(safeOutput)
+                    Self.parseLog(output: safeOutput, task: task)
+                }
+            }
+
+            errPipe.fileHandleForReading.readabilityHandler = { fileHandle in
+                let data = fileHandle.availableData
+                guard !data.isEmpty, let output = String(data: data, encoding: .utf8) else { return }
+                let safeOutput = Self.redactSignedURLs(in: output, secret: secretURL)
+                Task { @MainActor in
+                    task.appendLog(safeOutput)
+                }
+            }
+
+            do {
+                try process.run()
+                process.waitUntilExit()
+
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                errPipe.fileHandleForReading.readabilityHandler = nil
+
+                await MainActor.run {
+                    if task.state == .cancelled { return }
+
+                    if process.terminationStatus == 0 {
+                        task.state = .completed
+                        task.progress = 100.0
+                        task.appendLog("\n=== 下載順利完成 ===")
+                    } else {
+                        task.state = .failed
+                        task.appendLog("\n=== 下載失敗 (Exit Code: \(process.terminationStatus)) ===")
+                    }
+                }
+            } catch {
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                let safeError = Self.redactSignedURLs(in: error.localizedDescription, secret: secretURL)
+                await MainActor.run {
+                    task.state = .failed
+                    task.appendLog("\n=== 發生嚴重例外錯誤 ===\n\(safeError)")
+                }
+                throw error
+            }
+        }.value
+    }
+
+    /// Defense in depth: Threads' progressive media URLs are signed and short-lived.
+    /// yt-dlp does not normally print them, but scrub them from any output before it
+    /// reaches the task log or UI.
+    static func redactSignedURLs(in text: String, secret: String) -> String {
+        var result = text
+        if !secret.isEmpty {
+            result = result.replacingOccurrences(of: secret, with: "[已隱藏簽章媒體網址]")
+        }
+        guard let regex = try? NSRegularExpression(
+            pattern: #"https?://[^\s"'<>]*(?:cdninstagram\.com|fbcdn\.net)[^\s"'<>]*"#,
+            options: [.caseInsensitive]
+        ) else {
+            return result
+        }
+        let range = NSRange(location: 0, length: (result as NSString).length)
+        return regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "[已隱藏簽章媒體網址]")
+    }
+
     /// Inherit the user's environment (HOME, TMPDIR, ...) so cookies, config and
     /// caches work, while making sure Homebrew paths are reachable.
     private static func toolEnvironment() -> [String: String] {
