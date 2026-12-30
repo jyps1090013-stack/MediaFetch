@@ -35,7 +35,7 @@ Built with SwiftUI, MediaFetch combines video downloading, media conversion, and
 
 - **Native macOS interface** — Built with SwiftUI for a familiar macOS experience.
 - **Video downloading** — Supports video downloading workflows through yt-dlp.
-- **YouTube and Bilibili support** — Provides source selection and URL detection for supported platforms.
+- **YouTube, Bilibili, and Threads support** — Provides source selection and URL detection for supported platforms, including public Threads video posts.
 - **Video and audio options** — Configure video quality, output format, and audio-only downloads.
 - **Playlist downloads** — Supports downloading entire playlists.
 - **Browser cookies** — Supports browser cookie options and importing a `cookies.txt` file for compatible downloads.
@@ -122,6 +122,35 @@ Each subscription supports:
 - A download archive (`archive.txt`) in the destination folder so already-downloaded videos are not downloaded again.
 - A last-updated timestamp.
 
+## Threads support and limitations
+
+MediaFetch can download videos from **public Threads posts**. Paste a post URL such as:
+
+- `https://www.threads.com/@username/post/<shortcode>`
+- `https://www.threads.net/@username/post/<shortcode>`
+- `https://www.threads.com/t/<shortcode>`
+
+MediaFetch detects Threads URLs automatically, fetches the publicly rendered post page with a mobile browser user agent, and extracts the progressive MP4 URL (`video_versions[].url`) embedded in the page. No login, cookies, or private API is used. Browser `blob:` URLs are never treated as download sources.
+
+Current yt-dlp releases (including 2026.12.12) do not ship a Threads extractor, so MediaFetch uses its own resolver for the post page and then hands the resolved MP4 URL to yt-dlp for downloading. The signed CDN URL is refreshed right before download, written only to a private temporary info file, and the temporary file is deleted when the download finishes or fails. Signed media URLs are not logged or shown in the UI.
+
+Supported options:
+
+- **Video** — keep the original MP4 or remux to MKV.
+- **Audio only** — MP3, M4A, or FLAC (via FFmpeg).
+
+Limitations and known compatibility issues:
+
+- Only **public** Threads posts are supported. Private, login-walled, deleted, or region-restricted posts cannot be accessed and show an error instead.
+- Text-only and image-only posts are rejected with a "no video" message.
+- For carousel posts with multiple videos, only the first video item is downloaded.
+- Posts that only expose a DASH manifest or Giphy media are not supported.
+- Profile pages and playlists are not supported; pasting a profile URL returns an invalid-URL error. Threads URLs are not supported in Subscriptions.
+- Only one video quality is available (the highest-resolution progressive MP4 embedded in the post); the quality picker is hidden for Threads.
+- WebM is not offered for Threads videos because the source is H.264/AAC MP4, which cannot be losslessly remuxed to WebM.
+- Threads parsing depends on the public post page structure and user-agent handling. Threads can change its markup or restrict unauthenticated access at any time, which may break parsing until MediaFetch is updated.
+- Because yt-dlp has no Threads extractor, downloading requires MediaFetch's built-in resolver; running yt-dlp directly on a Threads post URL still reports `Unsupported URL`.
+
 ## Building from Source
 
 To build MediaFetch yourself:
@@ -166,7 +195,7 @@ MediaFetch 是一個開源的 macOS 專案，希望透過簡潔、直覺的圖�
 
 - **原生 macOS 介面** — 使用 SwiftUI 打造，提供符合 macOS 使用習慣的操作體驗。
 - **影片下載** — 透過 yt-dlp 處理影片下載。
-- **支援 YouTube 與 Bilibili** — 提供來源選擇，並可依影片網址辨識支援的平台。
+- **支援 YouTube、Bilibili 與 Threads** — 提供來源選擇，並可依影片網址辨識支援的平台，包含公開的 Threads 影片貼文。
 - **影片與音訊選項** — 可設定影片畫質、輸出格式，以及僅下載音訊。
 - **播放清單下載** — 支援下載整個播放清單。
 - **瀏覽器 Cookie** — 提供瀏覽器 Cookie 選項，也支援匯入 `cookies.txt` 檔案，以供相容的下載情境使用。
@@ -252,6 +281,35 @@ MediaFetch 尋找 yt-dlp 或 FFmpeg 時，會依下列順序檢查，並使用�
 - 選擇性的訂閱專屬下載資料夾（若未設定，則使用預設下載目錄加上訂閱名稱）。
 - 在下載資料夾中維護下載紀錄檔（`archive.txt`），避免重複下載已抓過的影片。
 - 記錄上次更新時間。
+
+## Threads 支援與限制
+
+MediaFetch 可以下載**公開的 Threads 影片貼文**。請貼上貼文網址，例如：
+
+- `https://www.threads.com/@username/post/<shortcode>`
+- `https://www.threads.net/@username/post/<shortcode>`
+- `https://www.threads.com/t/<shortcode>`
+
+MediaFetch 會自動辨識 Threads 網址，以行動裝置瀏覽器 User-Agent 讀取公開貼文頁面，並擷取頁面內嵌的漸進式 MP4 網址（`video_versions[].url`）。整個流程不登入、不使用 Cookie，也不呼叫私有 API；瀏覽器產生的 `blob:` 網址絕不會被當成下載來源。
+
+目前 yt-dlp（包含 2026.12.12）沒有 Threads extractor，因此 MediaFetch 先以自己的解析器讀取貼文頁，再把解析出的 MP4 網址交給 yt-dlp 下載。簽章 CDN 網址會在下載前重新解析刷新，只寫入私有的暫存 info 檔案，並在下載完成或失敗後刪除該暫存檔；簽章媒體網址不會出現在日誌或使用者介面。
+
+支援的選項：
+
+- **影片** — 保留原始 MP4，或轉封裝為 MKV。
+- **僅下載音訊** — MP3、M4A 或 FLAC（透過 FFmpeg）。
+
+使用限制與已知相容性問題：
+
+- 僅支援**公開**的 Threads 貼文。私人、需要登入、已刪除或受地區限制的貼文無法存取，會顯示錯誤訊息。
+- 純文字或純圖片貼文會顯示「沒有可下載影片」的錯誤。
+- 多影片的 carousel 貼文目前只會下載第一個影片項目。
+- 僅提供 DASH manifest 或 Giphy 媒體的貼文不支援。
+- 不支援個人檔案頁面與播放清單；貼上個人檔案網址會回傳網址格式錯誤。訂閱功能不支援 Threads 網址。
+- Threads 貼文僅提供單一影片畫質（貼文中解析度最高的漸進式 MP4），因此介面會隱藏畫質選項。
+- Threads 影片不提供 WebM 格式，因為來源是 H.264/AAC MP4，無法無損轉封裝成 WebM。
+- Threads 解析依賴公開貼文頁面的 HTML/JSON 結構與 User-Agent 處理方式；若 Threads 變更頁面格式或限制未登入存取，解析可能失效，需更新 MediaFetch 才能恢復。
+- 由於 yt-dlp 沒有 Threads extractor，下載必須透過 MediaFetch 內建的解析器；直接以 yt-dlp 處理 Threads 貼文網址仍會回報 `Unsupported URL`。
 
 ## 從原始碼建置
 
