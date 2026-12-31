@@ -6,6 +6,8 @@ MediaFetch is an open-source macOS application designed to make downloading onli
 
 Built with SwiftUI, MediaFetch combines video downloading, media conversion, and subscription-based downloading in an application designed specifically for macOS.
 
+**Current version:** 1.1.0
+
 ## Screenshots｜應用程式展示
 
 ### Main Window｜主畫面
@@ -190,6 +192,8 @@ See the [LICENSE](LICENSE) file for the full license text.
 MediaFetch 是一個開源的 macOS 專案，希望透過簡潔、直覺的圖形介面，讓使用者更方便地操作影片下載工具，而不必完全依賴命令列。
 
 本專案使用 SwiftUI 開發，整合影片下載、媒體轉檔與訂閱下載等工作流程，致力於提供符合 macOS 使用習慣的操作體驗。
+
+**目前版本：** 1.1.0
 
 ## 功能特色
 
