@@ -35,6 +35,12 @@ struct SubscriptionView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(manager.isUpdatingAll)
+
+                if manager.isUpdatingAll {
+                    ProgressView()
+                        .controlSize(.small)
+                }
 
                 Text("將檢查所有訂閱並下載新影片")
                     .font(.caption)
@@ -48,6 +54,13 @@ struct SubscriptionView: View {
 
                     HStack {
 
+                        // 啟用／停用開關：以 id 找回索引後修改，didSet 會自動存檔
+                        Toggle("", isOn: enabledBinding(for: item))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .help(item.enabled ? "點擊停用此訂閱" : "點擊啟用此訂閱")
+
                         VStack(alignment: .leading, spacing: 5) {
 
                             Text(item.name)
@@ -58,7 +71,19 @@ struct SubscriptionView: View {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
 
+                            HStack(spacing: 4) {
+                                Text("上次更新：\(formattedLastUpdate(item.lastUpdate))")
+
+                                if !item.videos.isEmpty {
+                                    Text("・共 \(item.videos.count) 部影片")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+
                         }
+                        // 停用的訂閱以半透明顯示
+                        .opacity(item.enabled ? 1.0 : 0.5)
 
                         Spacer()
 
@@ -74,6 +99,7 @@ struct SubscriptionView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    .opacity(item.enabled ? 1.0 : 0.7)
                 }
             }
         }
@@ -81,5 +107,22 @@ struct SubscriptionView: View {
         .sheet(isPresented: $showingAdd) {
             SubscriptionAddView()
         }
+    }
+
+    private func enabledBinding(for item: Subscription) -> Binding<Bool> {
+        Binding(
+            get: {
+                manager.subscriptions.first(where: { $0.id == item.id })?.enabled ?? item.enabled
+            },
+            set: { newValue in
+                if let index = manager.subscriptions.firstIndex(where: { $0.id == item.id }) {
+                    manager.subscriptions[index].enabled = newValue
+                }
+            }
+        )
+    }
+
+    private func formattedLastUpdate(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
     }
 }

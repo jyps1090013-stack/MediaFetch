@@ -7,21 +7,22 @@ import Foundation
 internal import SwiftUI
 import Combine
 
-struct Constants {
+nonisolated struct Constants {
     static let defaultYTDLPPath = "/opt/homebrew/bin/yt-dlp"
     static let defaultFFmpegPath = "/opt/homebrew/bin/ffmpeg"
     static let defaultDownloadFolder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first!
 }
 
-enum VideoSource: String, CaseIterable, Identifiable {
+nonisolated enum VideoSource: String, CaseIterable, Identifiable, Sendable {
     case auto = "自動辨識"
     case youtube = "YouTube"
     case bilibili = "Bilibili"
+    case threads = "Threads"
 
     var id: String { self.rawValue }
 }
 
-struct YTDLPVideoInfo: Codable {
+nonisolated struct YTDLPVideoInfo: Codable, Sendable {
     let id: String?
     let title: String?
     let uploader: String?
@@ -66,7 +67,7 @@ struct YTDLPVideoInfo: Codable {
     }
 }
 
-struct DownloadOptions {
+nonisolated struct DownloadOptions: Sendable {
     var url: String = ""
     var source: VideoSource = .auto
     var isAudioOnly: Bool = false
@@ -79,7 +80,7 @@ struct DownloadOptions {
     var audioQuality = "0"
 }
 
-enum DownloadState: String, Codable {
+nonisolated enum DownloadState: String, Codable, Sendable {
     case pending = "等待中"
     case downloading = "下載中"
     case processing = "處理中 (轉檔/合併)"

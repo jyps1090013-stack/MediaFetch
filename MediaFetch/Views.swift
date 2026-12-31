@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @EnvironmentObject var manager: DownloadManager
+    @ObservedObject private var toolManager = ToolManager.shared
     @State private var selectedTab: String? = "downloads"
     @State private var isShowingCreateTask = false
 
@@ -22,13 +23,13 @@ struct MainView: View {
                     Label("設定", systemImage: "gearshape.fill").tag("settings")
                     Label("關於", systemImage: "info.circle.fill").tag("about")
                 }
-                .navigationTitle("Downloader")
+                .navigationTitle("MediaFetch")
                 .listStyle(.sidebar)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Divider()
-                    DependencyStatusView(name: "yt-dlp", isReady: manager.isYtdlpReady)
-                    DependencyStatusView(name: "FFmpeg", isReady: manager.isFFmpegReady)
+                    DependencyStatusView(name: "yt-dlp", status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady)
+                    DependencyStatusView(name: "FFmpeg", status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady)
                 }
                 .padding()
 
@@ -67,7 +68,6 @@ struct MainView: View {
             }
 
             if isShowingCreateTask {
-                // 背景遮罩：點擊空白處關閉
                 Color.black.opacity(0.01)
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -87,21 +87,46 @@ struct MainView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isShowingCreateTask)
+        .onReceive(NotificationCenter.default.publisher(for: .newDownloadTask)) { _ in
+            selectedTab = "downloads"
+            isShowingCreateTask = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openConverter)) { _ in
+            selectedTab = "converter"
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .checkDependencies)) { _ in
+            manager.checkDependencies()
+        }
     }
 
     struct DependencyStatusView: View {
         let name: String
+        let status: ToolStatus?
         let isReady: Bool
 
         var body: some View {
             HStack {
                 Circle()
-                    .fill(isReady ? Color.green : Color.red)
+                    .fill(statusColor)
                     .frame(width: 8, height: 8)
                 Text(name)
                     .font(.caption)
                     .foregroundColor(.secondary)
+                
+                if case .updating(let progress) = status {
+                    Text(String(format: "%.0f%%", progress * 100))
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundColor(.blue)
+                }
             }
+        }
+
+        private var statusColor: Color {
+            if case .updating = status { return .blue }
+            if case .error = status { return .red }
+            if case .updateCheckFailed = status { return .orange }
+            if isReady { return .green }
+            return .red
         }
     }
 
@@ -256,6 +281,7 @@ struct MainView: View {
         @State private var options: DownloadOptions = DownloadOptions()
         @State private var phase: Phase = .input
         @State private var videoInfo: YTDLPVideoInfo?
+        @State private var threadsResolution: ThreadsResolution?
         @State private var isParsing = false
 
         @State private var showingErrorAlert = false
@@ -266,6 +292,7 @@ struct MainView: View {
         let cookies = ["None", "Safari", "Chrome", "Firefox", "Edge", "匯入 cookies.txt"]
         let vQualities = ["2160", "1440", "1080", "720", "480"]
         let vFormats = ["mp4", "mkv", "webm"]
+        let threadsVFormats = ["mp4", "mkv"]
         let aFormats = ["mp3", "m4a", "flac"]
         let aQualities = [
             ("0", "最佳品質"),
@@ -308,16 +335,16 @@ struct MainView: View {
                     .pickerStyle(.menu)
                     .frame(width: 120)
 
-                    TextField("貼上影片網址 (YouTube / Bilibili)...", text: $options.url)
+                    TextField("貼上影片網址 (YouTube / Bilibili / Threads)...", text: $options.url)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.large)
-                        .onChange(of: options.url) { newValue in
+                        .onChange(of: options.url) { _, newValue in
                             autoDetectSource(url: newValue)
                         }
                 }
 
                 if !manager.isYtdlpReady {
-                    Label("找不到 yt-dlp，請先至設定頁面配置路徑。", systemImage: "exclamationmark.triangle.fill")
+                    Label("找不到 yt-dlp，請先至設定頁面配置路徑或安裝。", systemImage: "exclamationmark.triangle.fill")
                         .foregroundColor(.red)
                         .font(.caption)
                 }
@@ -381,6 +408,13 @@ struct MainView: View {
 
                     if options.isAudioOnly {
                         Picker("音訊格式", selection: $options.audioFormat) { ForEach(aFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                    } else if options.source == .threads {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Picker("格式", selection: $options.videoFormat) { ForEach(threadsVFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                            Text("Threads 貼文僅提供單一影片畫質，將下載原始 MP4；可保留 MP4 或轉封裝為 MKV（原始 H.264/AAC 不支援封裝成 WebM）。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     } else {
                         HStack {
                             Picker("最高畫質", selection: $options.videoQuality) {
@@ -394,14 +428,16 @@ struct MainView: View {
                         }
                     }
 
-                    Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
-                    Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
-                        ForEach(cookies, id: \.self) { cookie in
-                            Text(cookie).tag(cookie)
+                    if options.source != .threads {
+                        Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
+                        Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
+                            ForEach(cookies, id: \.self) { cookie in
+                                Text(cookie).tag(cookie)
+                            }
                         }
                     }
                 }
-                if options.browserCookie == "匯入 cookies.txt" {
+                if options.browserCookie == "匯入 cookies.txt" && options.source != .threads {
                     HStack {
                         Text(options.cookiesFilePath.isEmpty ? "尚未選擇 cookies.txt" : options.cookiesFilePath)
                             .font(.caption)
@@ -422,14 +458,23 @@ struct MainView: View {
                 }
 
                 HStack {
-                    Button("返回修改 URL") { withAnimation { phase = .input } }
+                    Button("返回修改 URL") {
+                        threadsResolution = nil
+                        videoInfo = nil
+                        withAnimation { phase = .input }
+                    }
                     Spacer()
                     Button("開始下載") {
-                        manager.addTask(options: options, info: videoInfo)
+                        if options.source == .threads, let resolution = threadsResolution {
+                            manager.addThreadsTask(options: options, resolution: resolution)
+                        } else {
+                            manager.addTask(options: options, info: videoInfo)
+                        }
                         isPresented = false
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .disabled(options.source == .threads && threadsResolution == nil)
                 }
             }
             .padding(20)
@@ -442,6 +487,17 @@ struct MainView: View {
         }
 
         private func autoDetectSource(url: String) {
+            threadsResolution = nil
+            if ThreadsResolver.isThreadsURL(url) {
+                options.source = .threads
+                if !threadsVFormats.contains(options.videoFormat) {
+                    options.videoFormat = "mp4"
+                }
+                return
+            }
+            if options.source == .threads {
+                options.source = .auto
+            }
             if options.source == .auto {
                 if url.contains("bilibili.com") {
                     options.source = .bilibili
@@ -455,11 +511,45 @@ struct MainView: View {
 
         private func parseVideo() {
             isParsing = true
+            threadsResolution = nil
+            let url = options.url.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Keep "Auto" honest for Threads: yt-dlp cannot parse Threads URLs itself.
+            if options.source == .auto, ThreadsResolver.isThreadsURL(url) {
+                options.source = .threads
+                if !threadsVFormats.contains(options.videoFormat) {
+                    options.videoFormat = "mp4"
+                }
+            }
+
+            if options.source == .threads {
+                // yt-dlp has no Threads extractor: resolve the public post page directly.
+                Task {
+                    do {
+                        let resolution = try await ThreadsResolver.resolve(url: url)
+                        await MainActor.run {
+                            self.threadsResolution = resolution
+                            self.videoInfo = resolution.info
+                            withAnimation { self.phase = .configure }
+                            self.isParsing = false
+                        }
+                    } catch {
+                        await MainActor.run {
+                            self.errorMessage = error.localizedDescription
+                            self.showingErrorAlert = true
+                            self.isParsing = false
+                        }
+                    }
+                }
+                return
+            }
+
             Task {
                 do {
+                    let ytdlpPath = ToolManager.shared.resolvePath(for: .ytdlp, userPath: manager.ytdlpPath) ?? manager.ytdlpPath
                     let info = try await YTDLPService.fetchInfo(
                         url: options.url,
-                        ytdlpPath: manager.ytdlpPath,
+                        ytdlpPath: ytdlpPath,
                         options: options
                     )
                     await MainActor.run {
@@ -480,6 +570,7 @@ struct MainView: View {
 
     struct SettingsView: View {
         @EnvironmentObject var manager: DownloadManager
+        @ObservedObject private var toolManager = ToolManager.shared
 
         var body: some View {
             Form {
@@ -489,17 +580,9 @@ struct MainView: View {
                         Text("應用程式需要這兩個核心元件才能運作。").font(.caption).foregroundColor(.secondary)
                     }.padding(.bottom, 5)
 
-                    HStack {
-                        TextField("yt-dlp", text: $manager.ytdlpPath).textFieldStyle(.roundedBorder)
-                        Image(systemName: manager.isYtdlpReady ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundColor(manager.isYtdlpReady ? .green : .red)
-                    }
+                    toolPathRow(name: "yt-dlp", path: $manager.ytdlpPath, status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady, type: .ytdlp)
 
-                    HStack {
-                        TextField("FFmpeg", text: $manager.ffmpegPath).textFieldStyle(.roundedBorder)
-                        Image(systemName: manager.isFFmpegReady ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundColor(manager.isYtdlpReady ? .green : .red)
-                    }
+                    toolPathRow(name: "FFmpeg", path: $manager.ffmpegPath, status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady, type: .ffmpeg)
 
                     Button("重新檢查依賴狀態") { manager.checkDependencies() }
                         .padding(.top, 5)
@@ -516,10 +599,71 @@ struct MainView: View {
             .navigationTitle("偏好設定")
         }
 
+        private func toolPathRow(name: String, path: Binding<String>, status: ToolStatus?, isReady: Bool, type: ToolType) -> some View {
+            let isUpdating: Bool = {
+                if case .updating = status { return true }
+                return false
+            }()
+            return VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    TextField(name, text: path).textFieldStyle(.roundedBorder)
+                    Image(systemName: isReady ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundColor(isReady ? .green : .red)
+                }
+
+                HStack {
+                    if let status = status {
+                        switch status {
+                        case .ready(let version):
+                            Text("目前版本: \(version)").font(.caption).foregroundColor(.secondary)
+                        case .updateAvailable(let current, let latest):
+                            HStack {
+                                Text("版本: \(current)").font(.caption).foregroundColor(.secondary)
+                                Text("→").font(.caption).foregroundColor(.blue)
+                                Text("最新: \(latest)").font(.caption).fontWeight(.bold).foregroundColor(.blue)
+                            }
+                        case .updating(let progress):
+                            ProgressView(value: progress, total: 1.0)
+                                .progressViewStyle(.linear)
+                                .frame(width: 100)
+                            Text("更新中...").font(.caption).foregroundColor(.blue)
+                        case .error(let msg):
+                            Text("錯誤: \(msg)").font(.caption).foregroundColor(.red)
+                        case .updateCheckFailed(let current, let message):
+                            HStack {
+                                Text("目前版本: \(current)").font(.caption).foregroundColor(.secondary)
+                                Text(message).font(.caption).foregroundColor(.orange)
+                            }
+                        case .missing:
+                            Text("尚未安裝").font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    Button("檢查更新") {
+                        manager.checkToolUpdate(type)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isUpdating)
+
+                    Button("安裝/修復") {
+                        manager.performToolUpdate(type)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isUpdating)
+                }
+                .font(.caption)
+            }
+            .padding(.vertical, 4)
+        }
+
         private func selectFolder() {
             let panel = NSOpenPanel()
-            panel.canChooseFiles = false
             panel.canChooseDirectories = true
+            panel.canChooseFiles = false
             if panel.runModal() == .OK, let url = panel.url { manager.downloadPath = url.path }
         }
     }
@@ -577,7 +721,7 @@ struct MainView: View {
                         return false
                     }
 
-                    provider.loadObject(ofClass: URL.self) { url, error in
+                    _ = provider.loadObject(ofClass: URL.self) { url, error in
                         guard let url = url, error == nil else {
                             return
                         }
@@ -656,10 +800,11 @@ struct MainView: View {
             Task {
                 do {
 
+                    let ffmpegPath = ToolManager.shared.resolvePath(for: .ffmpeg, userPath: manager.ffmpegPath) ?? manager.ffmpegPath
                     let output = try await FFmpegService.convert(
                         inputFile: file,
                         outputFormat: outputFormat,
-                        ffmpegPath: manager.ffmpegPath,
+                        ffmpegPath: ffmpegPath,
 
                         progressHandler: { value in
                             Task { @MainActor in

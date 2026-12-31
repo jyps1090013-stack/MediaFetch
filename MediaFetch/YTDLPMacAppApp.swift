@@ -6,6 +6,12 @@
 internal import SwiftUI
 import AppKit
 
+nonisolated extension Notification.Name {
+    static let newDownloadTask = Notification.Name("NewDownloadTask")
+    static let openConverter = Notification.Name("OpenConverter")
+    static let checkDependencies = Notification.Name("CheckDependencies")
+}
+
 @main
 struct YTDLPMacAppApp: App {
     @StateObject private var downloadManager = DownloadManager()
@@ -32,7 +38,7 @@ struct YTDLPMacAppApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("NewDownloadTask") {
                     NotificationCenter.default.post(
-                        name: Notification.Name("NewDownloadTask"),
+                        name: .newDownloadTask,
                         object: nil
                     )
                 }
@@ -42,14 +48,14 @@ struct YTDLPMacAppApp: App {
             CommandMenu("Tools") {
                 Button("ConverterTool") {
                     NotificationCenter.default.post(
-                        name: Notification.Name("OpenConverter"),
+                        name: .openConverter,
                         object: nil
                     )
                 }
 
                 Button("CheckDependencies") {
                     NotificationCenter.default.post(
-                        name: Notification.Name("CheckDependencies"),
+                        name: .checkDependencies,
                         object: nil
                     )
                 }

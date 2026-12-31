@@ -1,6 +1,6 @@
 import Foundation
 
-class FFmpegService {
+nonisolated final class FFmpegService {
 
     static func convert(
         inputFile: URL,
@@ -18,7 +18,14 @@ class FFmpegService {
                 .appendingPathExtension(outputFormat)
                 .lastPathComponent
 
-        let outputFile = outputDirectory.appendingPathComponent(outputFileName)
+        // Avoid overwriting the input file when input and output formats match.
+        var outputFile = outputDirectory.appendingPathComponent(outputFileName)
+        if outputFile.standardizedFileURL.path == inputFile.standardizedFileURL.path {
+            let base = inputFile.deletingPathExtension().lastPathComponent + "-converted"
+            outputFile = outputDirectory
+                .appendingPathComponent(base)
+                .appendingPathExtension(outputFormat)
+        }
 
         return try await Task.detached(priority: .userInitiated) {
 
@@ -166,7 +173,7 @@ class FFmpegService {
 
     // MARK: - 解析影片長度
 
-    private static func parseDuration(from output: String) -> Double? {
+    private nonisolated static func parseDuration(from output: String) -> Double? {
 
         let pattern =
             #"Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)"#
