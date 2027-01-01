@@ -13,29 +13,36 @@ struct MainView: View {
     @EnvironmentObject var router: AppRouter
     @ObservedObject private var toolManager = ToolManager.shared
     @State private var selectedTab: String? = "downloads"
+    @State private var columnVisibility: NavigationSplitViewVisibility = .doubleColumn
     @State private var isShowingCreateTask = false
     @State private var createTaskInitialURL = ""
     @State private var createTaskID = UUID()
 
     var body: some View {
         ZStack {
-            NavigationSplitView {
-                List(selection: $selectedTab) {
-                    Label(L10n.string("sidebar.downloads"), systemImage: "arrow.down.circle.fill").tag("downloads")
-                    Label(L10n.string("sidebar.subscriptions"), systemImage: "antenna.radiowaves.left.and.right").tag("subscriptions")
-                    Label(L10n.string("sidebar.converter"), systemImage: "arrow.triangle.2.circlepath").tag("converter")
-                    Label(L10n.string("sidebar.settings"), systemImage: "gearshape.fill").tag("settings")
-                    Label(L10n.string("sidebar.about"), systemImage: "info.circle.fill").tag("about")
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                // Sidebar must be a single view: two sibling views here made
+                // the List collapse to blank when the detail switched to
+                // Settings (Form) and the split view relaid out.
+                VStack(spacing: 0) {
+                    List(selection: $selectedTab) {
+                        Label(L10n.string("sidebar.downloads"), systemImage: "arrow.down.circle.fill").tag("downloads")
+                        Label(L10n.string("sidebar.subscriptions"), systemImage: "antenna.radiowaves.left.and.right").tag("subscriptions")
+                        Label(L10n.string("sidebar.converter"), systemImage: "arrow.triangle.2.circlepath").tag("converter")
+                        Label(L10n.string("sidebar.settings"), systemImage: "gearshape.fill").tag("settings")
+                        Label(L10n.string("sidebar.about"), systemImage: "info.circle.fill").tag("about")
+                    }
+                    .listStyle(.sidebar)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Divider()
+                        DependencyStatusView(name: "yt-dlp", status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady)
+                        DependencyStatusView(name: "FFmpeg", status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady)
+                    }
+                    .padding()
                 }
                 .navigationTitle("MediaFetch")
-                .listStyle(.sidebar)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Divider()
-                    DependencyStatusView(name: "yt-dlp", status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady)
-                    DependencyStatusView(name: "FFmpeg", status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady)
-                }
-                .padding()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 320)
 
             } detail: {
 
@@ -94,6 +101,9 @@ struct MainView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isShowingCreateTask)
+        .onChange(of: columnVisibility) { _, newValue in
+            if newValue != .doubleColumn { columnVisibility = .doubleColumn }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .newDownloadTask)) { _ in
             selectedTab = "downloads"
             createTaskInitialURL = ""
@@ -983,86 +993,103 @@ struct MainView: View {
         }
 
         var body: some View {
-            Form {
-                Section(L10n.string("settings.language.section")) {
-                    Picker(L10n.string("settings.language.picker"), selection: Binding(
-                        get: { localization.selectedID },
-                        set: { localization.select($0) }
-                    )) {
-                        Text(L10n.string("settings.language.system")).tag("system")
-                        ForEach(localization.packs) { pack in
-                            Text(pack.isBuiltIn
-                                 ? "\(pack.name)（\(L10n.string("settings.language.builtIn"))）"
-                                 : "\(pack.name)（\(pack.author) \(pack.version)）")
-                                .tag(pack.id)
-                        }
-                    }
-                    if let warning = localization.loadWarning {
-                        Text(warning)
-                            .font(.caption)
-                            .foregroundColor(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Text(L10n.string("settings.language.restartNote"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-
-                    HStack {
-                        Button(L10n.string("settings.language.import")) { importLanguagePack() }
-                        Button(L10n.string("settings.language.exportTemplate")) { exportTemplate() }
-                    }
-
-                    ForEach(localization.externalPacks) { pack in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(pack.name)（\(pack.author) \(pack.version)）")
-                                let coverage = localization.coverage(for: pack)
-                                Text(L10n.string("settings.language.coverage", ["percent": .string(String(format: "%.0f%%", coverage * 100))]))
+            // Not a Form: a Form as the NavigationSplitView detail root made
+            // the sidebar render blank after selecting Settings on macOS.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    GroupBox(L10n.string("settings.language.section")) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Picker(L10n.string("settings.language.picker"), selection: Binding(
+                                get: { localization.selectedID },
+                                set: { localization.select($0) }
+                            )) {
+                                Text(L10n.string("settings.language.system")).tag("system")
+                                ForEach(localization.packs) { pack in
+                                    Text(pack.isBuiltIn
+                                         ? "\(pack.name)（\(L10n.string("settings.language.builtIn"))）"
+                                         : "\(pack.name)（\(pack.author) \(pack.version)）")
+                                        .tag(pack.id)
+                                }
+                            }
+                            if let warning = localization.loadWarning {
+                                Text(warning)
                                     .font(.caption)
-                                    .foregroundColor(coverage < 0.8 ? .orange : .secondary)
+                                    .foregroundColor(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
-                            Button(L10n.string("settings.language.export")) { exportPack(pack) }
-                                .controlSize(.small)
-                            Button(L10n.string("settings.language.remove"), role: .destructive) {
-                                do { try localization.removeExternalPack(id: pack.id) }
-                                catch { languageAlert = error.localizedDescription }
+                            Text(L10n.string("settings.language.restartNote"))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+
+                            HStack {
+                                Button(L10n.string("settings.language.import")) { importLanguagePack() }
+                                Button(L10n.string("settings.language.exportTemplate")) { exportTemplate() }
                             }
-                            .controlSize(.small)
+
+                            ForEach(localization.externalPacks) { pack in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(pack.name)（\(pack.author) \(pack.version)）")
+                                        let coverage = localization.coverage(for: pack)
+                                        Text(L10n.string("settings.language.coverage", ["percent": .string(String(format: "%.0f%%", coverage * 100))]))
+                                            .font(.caption)
+                                            .foregroundColor(coverage < 0.8 ? .orange : .secondary)
+                                    }
+                                    Spacer()
+                                    Button(L10n.string("settings.language.export")) { exportPack(pack) }
+                                        .controlSize(.small)
+                                    Button(L10n.string("settings.language.remove"), role: .destructive) {
+                                        do { try localization.removeExternalPack(id: pack.id) }
+                                        catch { languageAlert = error.localizedDescription }
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                    }
+
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading) {
+                                Text(L10n.string("settings.tools.title")).font(.headline)
+                                Text(L10n.string("settings.tools.note")).font(.caption).foregroundColor(.secondary)
+                            }.padding(.bottom, 5)
+
+                            toolPathRow(name: "yt-dlp", path: $manager.ytdlpPath, status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady, type: .ytdlp)
+
+                            toolPathRow(name: "FFmpeg", path: $manager.ffmpegPath, status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady, type: .ffmpeg)
+
+                            Button(L10n.string("settings.tools.recheck")) { manager.checkDependencies() }
+                                .padding(.top, 5)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                    }
+
+                    GroupBox(L10n.string("settings.storage.section")) {
+                        HStack {
+                            TextField(L10n.string("settings.storage.downloadFolder"), text: $manager.downloadPath).textFieldStyle(.roundedBorder)
+                            Button(L10n.string("common.choose")) { selectFolder() }
+                        }
+                        .padding(8)
+                    }
+
+                    GroupBox(L10n.string("settings.notifications.section")) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Toggle(L10n.string("settings.notifications.toggle"), isOn: $manager.notifyOnDownloadComplete)
+                            Text(L10n.string("settings.notifications.note"))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
                     }
                 }
-
-                Section {
-                    VStack(alignment: .leading) {
-                        Text(L10n.string("settings.tools.title")).font(.headline)
-                        Text(L10n.string("settings.tools.note")).font(.caption).foregroundColor(.secondary)
-                    }.padding(.bottom, 5)
-
-                    toolPathRow(name: "yt-dlp", path: $manager.ytdlpPath, status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady, type: .ytdlp)
-
-                    toolPathRow(name: "FFmpeg", path: $manager.ffmpegPath, status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady, type: .ffmpeg)
-
-                    Button(L10n.string("settings.tools.recheck")) { manager.checkDependencies() }
-                        .padding(.top, 5)
-                }
-
-                Section(L10n.string("settings.storage.section")) {
-                    HStack {
-                        TextField(L10n.string("settings.storage.downloadFolder"), text: $manager.downloadPath).textFieldStyle(.roundedBorder)
-                        Button(L10n.string("common.choose")) { selectFolder() }
-                    }
-                }
-
-                Section(L10n.string("settings.notifications.section")) {
-                    Toggle(L10n.string("settings.notifications.toggle"), isOn: $manager.notifyOnDownloadComplete)
-                    Text(L10n.string("settings.notifications.note"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                .padding(30)
             }
-            .padding(30)
             .navigationTitle(L10n.string("settings.title"))
             .alert(L10n.string("settings.language.importTitle"), isPresented: Binding(
                 get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }
