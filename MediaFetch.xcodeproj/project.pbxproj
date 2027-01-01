@@ -6,8 +6,37 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		DD9A000B2FFD50000000000B /* MediaFetchSafariExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DD9A00012FFD500000000001 /* MediaFetchSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		DD9A000D2FFD50000000000D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DD806ACE2FFD485500DE8D44 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DD9A00032FFD500000000003;
+			remoteInfo = MediaFetchSafariExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		DD9A000A2FFD50000000000A /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DD9A000B2FFD50000000000B /* MediaFetchSafariExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		DD806AD62FFD485500DE8D44 /* MediaFetch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MediaFetch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD9A00012FFD500000000001 /* MediaFetchSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MediaFetchSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -16,10 +45,22 @@
 			path = MediaFetch;
 			sourceTree = "<group>";
 		};
+		DD9A00022FFD500000000002 /* MediaFetchSafariExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MediaFetchSafariExtension;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		DD806AD32FFD485500DE8D44 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD9A00052FFD500000000005 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -33,6 +74,7 @@
 			isa = PBXGroup;
 			children = (
 				DD806AD82FFD485500DE8D44 /* MediaFetch */,
+				DD9A00022FFD500000000002 /* MediaFetchSafariExtension */,
 				DD806AD72FFD485500DE8D44 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -41,6 +83,7 @@
 			isa = PBXGroup;
 			children = (
 				DD806AD62FFD485500DE8D44 /* MediaFetch.app */,
+				DD9A00012FFD500000000001 /* MediaFetchSafariExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -55,10 +98,12 @@
 				DD806AD22FFD485500DE8D44 /* Sources */,
 				DD806AD32FFD485500DE8D44 /* Frameworks */,
 				DD806AD42FFD485500DE8D44 /* Resources */,
+				DD9A000A2FFD50000000000A /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				DD9A000C2FFD50000000000C /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				DD806AD82FFD485500DE8D44 /* MediaFetch */,
@@ -69,6 +114,28 @@
 			productName = MediaFetch;
 			productReference = DD806AD62FFD485500DE8D44 /* MediaFetch.app */;
 			productType = "com.apple.product-type.application";
+		};
+		DD9A00032FFD500000000003 /* MediaFetchSafariExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DD9A00072FFD500000000007 /* Build configuration list for PBXNativeTarget "MediaFetchSafariExtension" */;
+			buildPhases = (
+				DD9A00042FFD500000000004 /* Sources */,
+				DD9A00052FFD500000000005 /* Frameworks */,
+				DD9A00062FFD500000000006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				DD9A00022FFD500000000002 /* MediaFetchSafariExtension */,
+			);
+			name = MediaFetchSafariExtension;
+			packageProductDependencies = (
+			);
+			productName = MediaFetchSafariExtension;
+			productReference = DD9A00012FFD500000000001 /* MediaFetchSafariExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -81,6 +148,9 @@
 				LastUpgradeCheck = 2660;
 				TargetAttributes = {
 					DD806AD52FFD485500DE8D44 = {
+						CreatedOnToolsVersion = 26.6;
+					};
+					DD9A00032FFD500000000003 = {
 						CreatedOnToolsVersion = 26.6;
 					};
 				};
@@ -101,12 +171,20 @@
 			projectRoot = "";
 			targets = (
 				DD806AD52FFD485500DE8D44 /* MediaFetch */,
+				DD9A00032FFD500000000003 /* MediaFetchSafariExtension */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		DD806AD42FFD485500DE8D44 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD9A00062FFD500000000006 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -123,7 +201,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DD9A00042FFD500000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		DD9A000C2FFD50000000000C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DD9A00032FFD500000000003 /* MediaFetchSafariExtension */;
+			targetProxy = DD9A000D2FFD50000000000D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		DD806ADF2FFD485600DE8D44 /* Debug */ = {
@@ -262,6 +355,7 @@
 				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/MediaFetch-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = MediaFetch;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
@@ -306,6 +400,7 @@
 				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/MediaFetch-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = MediaFetch;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
@@ -330,6 +425,72 @@
 			};
 			name = Release;
 		};
+		DD9A00082FFD500000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = G5U2788AYB;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/MediaFetchSafariExtension-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = MediaFetch;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1.0;
+				OTHER_LDFLAGS = (
+					"-framework",
+					SafariServices,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xiaoshui.MediaFetch.SafariExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		DD9A00092FFD500000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = G5U2788AYB;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/MediaFetchSafariExtension-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = MediaFetch;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1.0;
+				OTHER_LDFLAGS = (
+					"-framework",
+					SafariServices,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.xiaoshui.MediaFetch.SafariExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -347,6 +508,15 @@
 			buildConfigurations = (
 				DD806AE22FFD485600DE8D44 /* Debug */,
 				DD806AE32FFD485600DE8D44 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DD9A00072FFD500000000007 /* Build configuration list for PBXNativeTarget "MediaFetchSafariExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD9A00082FFD500000000008 /* Debug */,
+				DD9A00092FFD500000000009 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

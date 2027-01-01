@@ -16,15 +16,20 @@ nonisolated extension Notification.Name {
 struct YTDLPMacAppApp: App {
     @StateObject private var downloadManager = DownloadManager()
     @StateObject private var subscriptionManager = SubscriptionManager()
+    @StateObject private var router = AppRouter()
 
     var body: some Scene {
         WindowGroup {
             MainView()
                 .environmentObject(downloadManager)
                 .environmentObject(subscriptionManager)
+                .environmentObject(router)
                 .frame(minWidth: 850, minHeight: 600)
                 .onAppear {
                     downloadManager.checkDependencies()
+                }
+                .onOpenURL { url in
+                    router.handleIncomingURL(url)
                 }
         }
         .windowStyle(.hiddenTitleBar)

@@ -9,9 +9,12 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @EnvironmentObject var manager: DownloadManager
+    @EnvironmentObject var router: AppRouter
     @ObservedObject private var toolManager = ToolManager.shared
     @State private var selectedTab: String? = "downloads"
     @State private var isShowingCreateTask = false
+    @State private var createTaskInitialURL = ""
+    @State private var createTaskID = UUID()
 
     var body: some View {
         ZStack {
@@ -41,6 +44,8 @@ struct MainView: View {
                         .toolbar {
                             ToolbarItem(placement: .primaryAction) {
                                 Button {
+                                    createTaskInitialURL = ""
+                                    createTaskID = UUID()
                                     isShowingCreateTask = true
                                 } label: {
                                     Label("新增下載", systemImage: "plus")
@@ -78,7 +83,8 @@ struct MainView: View {
                     .ignoresSafeArea()
                     .zIndex(1)
 
-                CreateTaskView(isPresented: $isShowingCreateTask)
+                CreateTaskView(isPresented: $isShowingCreateTask, initialURL: createTaskInitialURL)
+                    .id(createTaskID)
                     .background(Color(NSColor.windowBackgroundColor))
                     .cornerRadius(12)
                     .shadow(color: Color.black.opacity(0.3), radius: 20, x: 0, y: 10)
@@ -89,6 +95,8 @@ struct MainView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isShowingCreateTask)
         .onReceive(NotificationCenter.default.publisher(for: .newDownloadTask)) { _ in
             selectedTab = "downloads"
+            createTaskInitialURL = ""
+            createTaskID = UUID()
             isShowingCreateTask = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .openConverter)) { _ in
@@ -96,6 +104,23 @@ struct MainView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .checkDependencies)) { _ in
             manager.checkDependencies()
+        }
+        .onChange(of: router.pendingRequest) { _, request in
+            consumePendingRequest(request)
+        }
+        .onAppear {
+            consumePendingRequest(router.pendingRequest)
+        }
+    }
+
+    private func consumePendingRequest(_ request: AppRouter.Request?) {
+        guard let request else { return }
+        selectedTab = "downloads"
+        createTaskInitialURL = request.url
+        createTaskID = request.id
+        isShowingCreateTask = true
+        if router.pendingRequest?.id == request.id {
+            router.pendingRequest = nil
         }
     }
 
@@ -278,16 +303,41 @@ struct MainView: View {
         @Binding var isPresented: Bool
         @EnvironmentObject var manager: DownloadManager
 
-        @State private var options: DownloadOptions = DownloadOptions()
+        @State private var options: DownloadOptions
         @State private var phase: Phase = .input
         @State private var videoInfo: YTDLPVideoInfo?
         @State private var threadsResolution: ThreadsResolution?
         @State private var isParsing = false
+        @State private var didAutoParse = false
+        @State private var safariCookieAccess: SafariCookieAccess = .available
+        @State private var threadsMediaKind: ThreadsMediaKind = .video
+        @State private var threadsImageSelectionMode: ThreadsImageSelectionMode = .all
+        @State private var selectedThreadsImageIndices: Set<Int> = []
+        private let initialURL: String
 
         @State private var showingErrorAlert = false
+        @State private var errorTitle = "解析失敗"
         @State private var errorMessage = ""
 
         enum Phase { case input, configure }
+        enum ThreadsMediaKind: String, CaseIterable, Identifiable {
+            case video = "影片"
+            case images = "圖片"
+            var id: String { rawValue }
+        }
+        enum ThreadsImageSelectionMode: String, CaseIterable, Identifiable {
+            case all = "全部圖片"
+            case custom = "自訂選取"
+            var id: String { rawValue }
+        }
+
+        init(isPresented: Binding<Bool>, initialURL: String = "") {
+            self._isPresented = isPresented
+            self.initialURL = initialURL
+            var initialOptions = DownloadOptions()
+            initialOptions.url = initialURL
+            self._options = State(initialValue: initialOptions)
+        }
 
         let cookies = ["None", "Safari", "Chrome", "Firefox", "Edge", "匯入 cookies.txt"]
         let vQualities = ["2160", "1440", "1080", "720", "480"]
@@ -322,6 +372,111 @@ struct MainView: View {
                 }
             }
             .frame(width: 550)
+            .onAppear {
+                refreshSafariCookieAccess()
+                autoParseInitialURLIfNeeded()
+            }
+            .onChange(of: options.browserCookie) { _, _ in
+                refreshSafariCookieAccess()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                refreshSafariCookieAccess()
+            }
+            .alert(errorTitle, isPresented: $showingErrorAlert) {
+                if options.source != .threads,
+                   options.browserCookie == "Safari",
+                   safariCookieAccess == .needsFullDiskAccess {
+                    Button("開啟系統設定") {
+                        SafariCookieAccess.openFullDiskAccessSettings()
+                    }
+                }
+                Button("確定", role: .cancel) { }
+            } message: {
+                Text(errorMessage)
+            }
+        }
+
+        @ViewBuilder
+        private var safariCookieNotice: some View {
+            switch safariCookieAccess {
+            case .available:
+                EmptyView()
+            case .needsFullDiskAccess:
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Safari Cookie 需要「完全取得磁碟存取權」")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                        Text(SafariCookieAccess.fullDiskAccessExplanation)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Button("開啟設定") {
+                            SafariCookieAccess.openFullDiskAccessSettings()
+                        }
+                        .controlSize(.small)
+                        Button("重新檢查") {
+                            refreshSafariCookieAccess()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.12))
+                .cornerRadius(8)
+            case .noCookieDatabase:
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundColor(.secondary)
+                    Text(SafariCookieAccess.noCookieDatabaseExplanation)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("重新檢查") {
+                        refreshSafariCookieAccess()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(Color.gray.opacity(0.12))
+                .cornerRadius(8)
+            }
+        }
+
+        private func refreshSafariCookieAccess() {
+            safariCookieAccess = options.browserCookie == "Safari" ? SafariCookieAccess.current() : .available
+        }
+
+        /// Returns false and presents an actionable alert when Safari cookies were
+        /// requested but cannot be read. Must be called on the main actor.
+        private func ensureSafariCookiesReadable() -> Bool {
+            guard options.browserCookie == "Safari", options.source != .threads else {
+                safariCookieAccess = .available
+                return true
+            }
+
+            let access = SafariCookieAccess.current()
+            safariCookieAccess = access
+            switch access {
+            case .available:
+                return true
+            case .needsFullDiskAccess:
+                errorTitle = "無法讀取 Safari Cookie"
+                errorMessage = SafariCookieAccess.fullDiskAccessExplanation
+                showingErrorAlert = true
+                return false
+            case .noCookieDatabase:
+                errorTitle = "找不到 Safari Cookie"
+                errorMessage = SafariCookieAccess.noCookieDatabaseExplanation
+                showingErrorAlert = true
+                return false
+            }
         }
 
         private var inputView: some View {
@@ -343,6 +498,10 @@ struct MainView: View {
                         }
                 }
 
+                if options.source != .threads, options.browserCookie == "Safari" {
+                    safariCookieNotice
+                }
+
                 if !manager.isYtdlpReady {
                     Label("找不到 yt-dlp，請先至設定頁面配置路徑或安裝。", systemImage: "exclamationmark.triangle.fill")
                         .foregroundColor(.red)
@@ -362,11 +521,6 @@ struct MainView: View {
                 }
             }
             .padding(30)
-            .alert("解析失敗", isPresented: $showingErrorAlert) {
-                Button("確定", role: .cancel) { }
-            } message: {
-                Text(errorMessage)
-            }
         }
 
         private var configureView: some View {
@@ -400,43 +554,81 @@ struct MainView: View {
                     .cornerRadius(10)
                 }
 
-                Form {
-                    Picker("模式", selection: $options.isAudioOnly) {
-                        Text("下載影片").tag(false)
-                        Text("僅下載音訊").tag(true)
-                    }.pickerStyle(.segmented)
+                if options.source == .threads,
+                   let resolution = threadsResolution,
+                   resolution.hasImages,
+                   resolution.hasVideo {
+                    Picker("下載內容", selection: $threadsMediaKind) {
+                        Text("影片").tag(ThreadsMediaKind.video)
+                        Text("圖片 (\(resolution.images.count) 張)").tag(ThreadsMediaKind.images)
+                    }
+                    .pickerStyle(.segmented)
+                }
 
-                    if options.isAudioOnly {
-                        Picker("音訊格式", selection: $options.audioFormat) { ForEach(aFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
-                    } else if options.source == .threads {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Picker("格式", selection: $options.videoFormat) { ForEach(threadsVFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
-                            Text("Threads 貼文僅提供單一影片畫質，將下載原始 MP4；可保留 MP4 或轉封裝為 MKV（原始 H.264/AAC 不支援封裝成 WebM）。")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                Form {
+                    if threadsImageModeActive {
+                        Picker("圖片格式", selection: $options.threadsImageFormat) {
+                            ForEach(ThreadsImageFormat.allCases) { format in
+                                Text(format.rawValue).tag(format)
+                            }
+                        }
+                        Picker("圖片尺寸", selection: $options.threadsImageMaxDimension) {
+                            ForEach(ThreadsImageMaxDimension.allCases) { dimension in
+                                Text(dimension.label).tag(dimension)
+                            }
+                        }
+                        Picker("圖片畫質", selection: $options.threadsImageQuality) {
+                            ForEach(ThreadsImageQuality.allCases) { quality in
+                                Text(quality.rawValue).tag(quality)
+                            }
                         }
                     } else {
-                        HStack {
-                            Picker("最高畫質", selection: $options.videoQuality) {
-                                Text("4K").tag("2160")
-                                Text("1440p").tag("1440")
-                                Text("1080p").tag("1080")
-                                Text("720p").tag("720")
-                                Text("480p").tag("480")
-                            }
-                            Picker("格式", selection: $options.videoFormat) { ForEach(vFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
-                        }
-                    }
+                        Picker("模式", selection: $options.isAudioOnly) {
+                            Text("下載影片").tag(false)
+                            Text("僅下載音訊").tag(true)
+                        }.pickerStyle(.segmented)
 
-                    if options.source != .threads {
-                        Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
-                        Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
-                            ForEach(cookies, id: \.self) { cookie in
-                                Text(cookie).tag(cookie)
+                        if options.isAudioOnly {
+                            Picker("音訊格式", selection: $options.audioFormat) { ForEach(aFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                        } else if options.source == .threads {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Picker("格式", selection: $options.videoFormat) { ForEach(threadsVFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                                Text("Threads 貼文僅提供單一影片畫質，將下載原始 MP4；可保留 MP4 或轉封裝為 MKV（原始 H.264/AAC 不支援封裝成 WebM）。")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        } else {
+                            HStack {
+                                Picker("最高畫質", selection: $options.videoQuality) {
+                                    Text("4K").tag("2160")
+                                    Text("1440p").tag("1440")
+                                    Text("1080p").tag("1080")
+                                    Text("720p").tag("720")
+                                    Text("480p").tag("480")
+                                }
+                                Picker("格式", selection: $options.videoFormat) { ForEach(vFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                            }
+                        }
+
+                        if options.source != .threads {
+                            Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
+                            Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
+                                ForEach(cookies, id: \.self) { cookie in
+                                    Text(cookie).tag(cookie)
+                                }
                             }
                         }
                     }
                 }
+
+                if threadsImageModeActive, let resolution = threadsResolution {
+                    threadsImageSelectionControls(resolution)
+                }
+
+                if options.source != .threads, options.browserCookie == "Safari" {
+                    safariCookieNotice
+                }
+
                 if options.browserCookie == "匯入 cookies.txt" && options.source != .threads {
                     HStack {
                         Text(options.cookiesFilePath.isEmpty ? "尚未選擇 cookies.txt" : options.cookiesFilePath)
@@ -460,24 +652,199 @@ struct MainView: View {
                 HStack {
                     Button("返回修改 URL") {
                         threadsResolution = nil
+                        selectedThreadsImageIndices = []
+                        threadsImageSelectionMode = .all
+                        threadsMediaKind = .video
                         videoInfo = nil
                         withAnimation { phase = .input }
                     }
                     Spacer()
                     Button("開始下載") {
                         if options.source == .threads, let resolution = threadsResolution {
-                            manager.addThreadsTask(options: options, resolution: resolution)
+                            if isThreadsImageMode(resolution) {
+                                let indices = selectedImageIndices(for: resolution)
+                                guard !indices.isEmpty else {
+                                    errorTitle = "尚未選取圖片"
+                                    errorMessage = "請至少勾選一張要下載的圖片。"
+                                    showingErrorAlert = true
+                                    return
+                                }
+                                manager.addThreadsImageTask(
+                                    options: options,
+                                    resolution: resolution,
+                                    imageIndices: indices
+                                )
+                            } else {
+                                guard ensureSafariCookiesReadable() else { return }
+                                manager.addThreadsTask(options: options, resolution: resolution)
+                            }
                         } else {
+                            guard ensureSafariCookiesReadable() else { return }
                             manager.addTask(options: options, info: videoInfo)
                         }
                         isPresented = false
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(options.source == .threads && threadsResolution == nil)
+                    .disabled(isStartDisabled)
                 }
             }
             .padding(20)
+        }
+
+        // MARK: - Threads image selection & options
+
+        private var threadsImageModeActive: Bool {
+            guard options.source == .threads, let resolution = threadsResolution else { return false }
+            return isThreadsImageMode(resolution)
+        }
+
+        private func isThreadsImageMode(_ resolution: ThreadsResolution) -> Bool {
+            guard resolution.hasImages else { return false }
+            if resolution.hasVideo {
+                return threadsMediaKind == .images
+            }
+            return true
+        }
+
+        private func selectedImageIndices(for resolution: ThreadsResolution) -> [Int] {
+            switch threadsImageSelectionMode {
+            case .all:
+                return resolution.images.map(\.index)
+            case .custom:
+                return resolution.images.map(\.index).filter { selectedThreadsImageIndices.contains($0) }
+            }
+        }
+
+        private var isStartDisabled: Bool {
+            guard options.source == .threads else { return false }
+            guard let resolution = threadsResolution else { return true }
+            if isThreadsImageMode(resolution) {
+                return selectedImageIndices(for: resolution).isEmpty
+            }
+            return resolution.videoURL == nil
+        }
+
+        private func prepareThreadsMediaState(for resolution: ThreadsResolution) {
+            if resolution.hasVideo {
+                // Preserve the previous behaviour for mixed carousels: video is the default.
+                threadsMediaKind = .video
+            } else {
+                threadsMediaKind = .images
+            }
+            threadsImageSelectionMode = .all
+            selectedThreadsImageIndices = Set(resolution.images.map(\.index))
+        }
+
+        @ViewBuilder
+        private func threadsImageSelectionControls(_ resolution: ThreadsResolution) -> some View {
+            if resolution.images.count > 1 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("下載圖片", selection: $threadsImageSelectionMode) {
+                        Text("全部圖片 (\(resolution.images.count) 張)").tag(ThreadsImageSelectionMode.all)
+                        Text("自訂選取").tag(ThreadsImageSelectionMode.custom)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if threadsImageSelectionMode == .custom {
+                        threadsImageChecklist(resolution.images)
+                    }
+                }
+            } else if let image = resolution.images.first {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .foregroundColor(.secondary)
+                    Text("圖片：第 1 張" + (image.dimensionText.map { "・\($0)" } ?? ""))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Text("「原始格式／原始尺寸／原始畫質」會直接下載原始圖片；其他組合會透過 macOS sips 轉換或縮放。貼文有多張圖片時，檔名會自動加上 _01、_02 等編號。")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        private func threadsImageChecklist(_ images: [ThreadsImage]) -> some View {
+            let allIndices = Set(images.map(\.index))
+            let selectedCount = selectedThreadsImageIndices.intersection(allIndices).count
+            return VStack(spacing: 6) {
+                HStack {
+                    Text("勾選要下載的圖片（已選 \(selectedCount)/\(images.count) 張）")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("全選") {
+                        selectedThreadsImageIndices = selectedThreadsImageIndices.union(allIndices)
+                    }
+                    .controlSize(.small)
+                    Button("全不選") {
+                        selectedThreadsImageIndices = selectedThreadsImageIndices.subtracting(allIndices)
+                    }
+                    .controlSize(.small)
+                }
+
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(images) { image in
+                            HStack(spacing: 10) {
+                                AsyncImage(url: image.url) { phase in
+                                    if let loaded = phase.image {
+                                        loaded.resizable().aspectRatio(contentMode: .fill)
+                                    } else if phase.error != nil {
+                                        Color.gray.opacity(0.2)
+                                            .overlay(Image(systemName: "photo").foregroundColor(.secondary))
+                                    } else {
+                                        Color.gray.opacity(0.2)
+                                            .overlay(ProgressView().controlSize(.small))
+                                    }
+                                }
+                                .frame(width: 40, height: 40)
+                                .clipShape(RoundedRectangle(cornerRadius: 5))
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("第 \(image.index) 張").font(.callout)
+                                    if let dimensions = image.dimensionText {
+                                        Text(dimensions)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { selectedThreadsImageIndices.contains(image.index) },
+                                    set: { isOn in
+                                        var next = selectedThreadsImageIndices
+                                        if isOn {
+                                            next.insert(image.index)
+                                        } else {
+                                            next.remove(image.index)
+                                        }
+                                        selectedThreadsImageIndices = next
+                                    }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.checkbox)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(Color(NSColor.controlBackgroundColor))
+                            .cornerRadius(6)
+                        }
+                    }
+                }
+                .frame(maxHeight: 190)
+            }
+            .padding(10)
+            .background(Color(NSColor.textBackgroundColor))
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+            )
         }
 
         private var previewThumbnailPlaceholder: some View {
@@ -486,8 +853,21 @@ struct MainView: View {
                 .overlay(Image(systemName: "video.fill").foregroundColor(.gray))
         }
 
+        private func autoParseInitialURLIfNeeded() {
+            guard !didAutoParse else { return }
+            didAutoParse = true
+            let trimmed = initialURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            options.url = trimmed
+            autoDetectSource(url: trimmed)
+            parseVideo()
+        }
+
         private func autoDetectSource(url: String) {
             threadsResolution = nil
+            selectedThreadsImageIndices = []
+            threadsImageSelectionMode = .all
+            threadsMediaKind = .video
             if ThreadsResolver.isThreadsURL(url) {
                 options.source = .threads
                 if !threadsVFormats.contains(options.videoFormat) {
@@ -499,7 +879,7 @@ struct MainView: View {
                 options.source = .auto
             }
             if options.source == .auto {
-                if url.contains("bilibili.com") {
+                if url.contains("bilibili.com") || url.contains("b23.tv") {
                     options.source = .bilibili
                 } else if url.contains("youtube.com") || url.contains("youtu.be") {
                     options.source = .youtube
@@ -530,17 +910,25 @@ struct MainView: View {
                         await MainActor.run {
                             self.threadsResolution = resolution
                             self.videoInfo = resolution.info
+                            self.prepareThreadsMediaState(for: resolution)
+                            self.options.isAudioOnly = false
                             withAnimation { self.phase = .configure }
                             self.isParsing = false
                         }
                     } catch {
                         await MainActor.run {
+                            self.errorTitle = "解析失敗"
                             self.errorMessage = error.localizedDescription
                             self.showingErrorAlert = true
                             self.isParsing = false
                         }
                     }
                 }
+                return
+            }
+
+            guard ensureSafariCookiesReadable() else {
+                isParsing = false
                 return
             }
 
@@ -559,6 +947,7 @@ struct MainView: View {
                     }
                 } catch {
                     await MainActor.run {
+                        self.errorTitle = "解析失敗"
                         self.errorMessage = error.localizedDescription
                         self.showingErrorAlert = true
                         self.isParsing = false
@@ -593,6 +982,14 @@ struct MainView: View {
                         TextField("預設下載目錄", text: $manager.downloadPath).textFieldStyle(.roundedBorder)
                         Button("選擇...") { selectFolder() }
                     }
+                }
+
+                Section("通知") {
+                    Toggle("下載完成時顯示系統通知", isOn: $manager.notifyOnDownloadComplete)
+                    Text("下載完成後會跳出系統通知並播放提示音；點擊通知可切換回 MediaFetch。若收不到通知，請在「系統設定 › 通知」中允許 MediaFetch。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(30)

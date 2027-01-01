@@ -43,7 +43,8 @@ nonisolated final class YTDLPService {
 
             if process.terminationStatus != 0 {
                 let errString = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "未知錯誤"
-                throw NSError(domain: "YTDLPError", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errString])
+                let message = friendlyErrorMessage(errString, options: options)
+                throw NSError(domain: "YTDLPError", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: message])
             }
 
             let decoder = JSONDecoder()
@@ -351,6 +352,20 @@ nonisolated final class YTDLPService {
             }
         }
         return arguments
+    }
+
+    /// Turns Safari's TCC permission failure into a message that points the user
+    /// to Full Disk Access instead of showing yt-dlp's raw `Errno 1` text.
+    private static func friendlyErrorMessage(_ raw: String, options: DownloadOptions) -> String {
+        guard options.browserCookie == "Safari" else { return raw }
+
+        if raw.contains("Operation not permitted") || raw.contains("PermissionError") {
+            return "無法讀取 Safari Cookie：\(SafariCookieAccess.fullDiskAccessExplanation)"
+        }
+        if raw.contains("could not find safari cookies database") {
+            return "找不到 Safari Cookie：\(SafariCookieAccess.noCookieDatabaseExplanation)"
+        }
+        return raw
     }
 
     private static func cookieArguments(for options: DownloadOptions) -> [String] {

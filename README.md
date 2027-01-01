@@ -42,6 +42,7 @@ Built with SwiftUI, MediaFetch combines video downloading, media conversion, and
 - **Playlist downloads** — Supports downloading entire playlists.
 - **Browser cookies** — Supports browser cookie options and importing a `cookies.txt` file for compatible downloads.
 - **Download progress** — View task status, progress, speed, remaining time, and logs.
+- **Completion notifications** — Shows a macOS system notification (with sound) when a download finishes; clicking it brings MediaFetch back to the front. Can be turned off in Settings.
 - **Media conversion** — Provides a graphical interface for converting media files through FFmpeg.
 - **Automatic tool setup** — Detects yt-dlp and FFmpeg, shows their installed versions, and can install, repair, or update them directly from Settings, with download progress and verification.
 - **Checksum-verified downloads** — yt-dlp downloads are verified against the published SHA2-256 checksum before installation.
@@ -202,7 +203,7 @@ MediaFetch 是一個開源的 macOS 專案，希望透過簡潔、直覺的圖�
 - **支援 YouTube、Bilibili 與 Threads** — 提供來源選擇，並可依影片網址辨識支援的平台，包含公開的 Threads 影片貼文。
 - **影片與音訊選項** — 可設定影片畫質、輸出格式，以及僅下載音訊。
 - **播放清單下載** — 支援下載整個播放清單。
-- **瀏覽器 Cookie** — 提供瀏覽器 Cookie 選項，也支援匯入 `cookies.txt` 檔案，以供相容的下載情境使用。
+- **瀏覽器 Cookie** — 提供瀏覽器 Cookie 選項，也支援匯入 `cookies.txt` 檔案，以供相容的下載情境使用。使用 Safari Cookie 時，需在「系統設定 → 隱私權與安全性 → 完全取得磁碟存取權」開啟 MediaFetch；應用程式會主動偵測並提供開啟設定與重新檢查的按鈕。
 - **下載進度** — 查看任務狀態、下載進度、速度、剩餘時間及詳細日誌。
 - **媒體轉檔** — 透過 FFmpeg 提供圖形化的媒體檔案轉檔介面。
 - **自動化管理工具** — 自動偵測 yt-dlp 與 FFmpeg、顯示目前版本，並可直接在「設定」頁面安裝、修復或更新，過程包含下載進度與執行驗證。

@@ -9,6 +9,10 @@ class DownloadManager: ObservableObject {
     @AppStorage("ytdlpPath") var ytdlpPath = Constants.defaultYTDLPPath
     @AppStorage("ffmpegPath") var ffmpegPath = Constants.defaultFFmpegPath
     @AppStorage("downloadPath") var downloadPath = Constants.defaultDownloadFolder.path
+    @AppStorage("notifyOnDownloadComplete") var notifyOnDownloadComplete = true
+
+    /// Keeps one Combine subscription per running task until it reaches a final state.
+    private var completionObservers: [UUID: AnyCancellable] = [:]
 
     @Published var isYtdlpReady: Bool = false
     @Published var isFFmpegReady: Bool = false
@@ -24,6 +28,29 @@ class DownloadManager: ObservableObject {
 
     init() {
         Self.migrateLegacyDefaultsIfNeeded()
+        NotificationService.shared.configure()
+    }
+
+    /// Watches a task and posts a system notification once it finishes successfully.
+    private func observeCompletion(of task: DownloadTask) {
+        let taskID = task.id
+        let cancellable = task.$state
+            .removeDuplicates()
+            .sink { [weak self, weak task] state in
+                guard let self, let task else { return }
+                switch state {
+                case .completed:
+                    if self.notifyOnDownloadComplete {
+                        NotificationService.shared.notifyDownloadCompleted(for: task)
+                    }
+                    self.completionObservers.removeValue(forKey: taskID)
+                case .failed, .cancelled:
+                    self.completionObservers.removeValue(forKey: taskID)
+                default:
+                    break
+                }
+            }
+        completionObservers[taskID] = cancellable
     }
 
     /// One-time carry-over of `@AppStorage` values from the old bundle ID's preferences domain
@@ -98,6 +125,7 @@ class DownloadManager: ObservableObject {
     func addTask(options: DownloadOptions, info: YTDLPVideoInfo?) {
         let task = DownloadTask(url: options.url, info: info)
         withAnimation { tasks.insert(task, at: 0) }
+        observeCompletion(of: task)
 
         Task {
             do {
@@ -118,6 +146,7 @@ class DownloadManager: ObservableObject {
     func addThreadsTask(options: DownloadOptions, resolution: ThreadsResolution) {
         let task = DownloadTask(url: options.url, info: resolution.info)
         withAnimation { tasks.insert(task, at: 0) }
+        observeCompletion(of: task)
 
         Task {
             do {
@@ -126,11 +155,17 @@ class DownloadManager: ObservableObject {
                 let actualFFmpeg = ToolManager.shared.resolvePath(for: .ffmpeg, userPath: ffmpegPath) ?? ffmpegPath
 
                 var info = resolution.info
-                var mediaURL = resolution.mediaURL
-                if let fresh = try? await ThreadsResolver.resolve(url: options.url) {
+                var mediaURL = resolution.videoURL
+                if let fresh = try? await ThreadsResolver.resolve(url: options.url), let freshURL = fresh.videoURL {
                     info = fresh.info
-                    mediaURL = fresh.mediaURL
+                    mediaURL = freshURL
                     task.info = fresh.info
+                }
+
+                guard let mediaURL else {
+                    task.state = .failed
+                    task.appendLog("\n=== Threads 下載失敗：此貼文找不到可下載的影片。 ===")
+                    return
                 }
 
                 try await YTDLPService.startThreadsDownload(
@@ -149,6 +184,41 @@ class DownloadManager: ObservableObject {
         }
     }
 
+    /// Adds a Threads image download (single image or selected images from a carousel).
+    /// The post is re-resolved first because Threads CDN image URLs are signed and expire.
+    func addThreadsImageTask(options: DownloadOptions, resolution: ThreadsResolution, imageIndices: [Int]) {
+        let task = DownloadTask(url: options.url, info: resolution.info)
+        withAnimation { tasks.insert(task, at: 0) }
+        observeCompletion(of: task)
+
+        let work = Task {
+            do {
+                let destURL = URL(fileURLWithPath: downloadPath)
+                var fresh = resolution
+                if let resolved = try? await ThreadsResolver.resolve(url: options.url), resolved.hasImages {
+                    fresh = resolved
+                    task.info = resolved.info
+                }
+
+                try await ThreadsImageDownloadService.startDownload(
+                    task: task,
+                    options: options,
+                    destination: destURL,
+                    resolution: fresh,
+                    imageIndices: imageIndices
+                )
+            } catch is CancellationError {
+                if task.state != .cancelled {
+                    task.state = .cancelled
+                }
+            } catch {
+                task.state = .failed
+                task.appendLog("\n=== Threads 圖片下載失敗：\(error.localizedDescription) ===")
+            }
+        }
+        task.cancelHandler = { work.cancel() }
+    }
+
     func addSubscriptionDownload(url: String, name: String, destination: URL, archivePath: String? = nil) {
         var options = DownloadOptions()
         options.url = url
@@ -156,6 +226,7 @@ class DownloadManager: ObservableObject {
 
         let task = DownloadTask(url: url, info: nil)
         withAnimation { tasks.insert(task, at: 0) }
+        observeCompletion(of: task)
 
         Task {
             do {

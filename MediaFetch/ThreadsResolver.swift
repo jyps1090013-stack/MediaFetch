@@ -20,7 +20,7 @@ nonisolated enum ThreadsError: LocalizedError, Sendable, Equatable {
         case .inaccessible:
             return "無法存取此 Threads 貼文，可能是私人貼文、已刪除，或 Threads 限制未登入存取。"
         case .noVideo:
-            return "此 Threads 貼文不包含可下載的影片（可能是純文字或圖片貼文）。"
+            return "此 Threads 貼文不包含可下載的影片或圖片（可能是純文字貼文）。"
         case .unsupportedMedia(let detail):
             return "此 Threads 貼文的媒體格式暫不支援：\(detail)"
         case .network(let detail):
@@ -41,11 +41,34 @@ nonisolated struct ThreadsPostReference: Sendable, Equatable {
     let canonicalURL: URL
 }
 
-/// Metadata plus the direct progressive MP4 URL for a public Threads video post.
+/// A single downloadable image extracted from a public Threads post.
+nonisolated struct ThreadsImage: Sendable, Equatable, Identifiable {
+    /// 1-based position among the post's images, in carousel order.
+    let index: Int
+    let url: URL
+    let width: Int
+    let height: Int
+
+    var id: Int { index }
+
+    var dimensionText: String? {
+        guard width > 0, height > 0 else { return nil }
+        return "\(width) × \(height)"
+    }
+}
+
+/// Metadata plus the downloadable media extracted from a public Threads post.
+///
+/// A post can contain a video, one or more images (including an image carousel),
+/// or both (a mixed carousel with video and image items).
 nonisolated struct ThreadsResolution: Sendable {
     let info: YTDLPVideoInfo
-    let mediaURL: URL
+    let videoURL: URL?
     let postURL: URL
+    let images: [ThreadsImage]
+
+    var hasVideo: Bool { videoURL != nil }
+    var hasImages: Bool { !images.isEmpty }
 }
 
 /// Resolves public Threads post pages without logging in or calling private APIs.
@@ -252,6 +275,14 @@ nonisolated enum ThreadsResolver {
         }) {
             return withCarouselVideo
         }
+        if let withImage = matching.first(where: { !imageCandidates(in: $0).isEmpty }) {
+            return withImage
+        }
+        if let withCarouselImage = matching.first(where: { post in
+            (post["carousel_media"] as? [[String: Any]] ?? []).contains(where: { !imageCandidates(in: $0).isEmpty })
+        }) {
+            return withCarouselImage
+        }
         return matching.first
     }
 
@@ -284,51 +315,121 @@ nonisolated enum ThreadsResolver {
         }
     }
 
-    private static func buildResolution(from post: [String: Any], reference: ThreadsPostReference) throws -> ThreadsResolution {
-        var chosen: (url: URL, width: Int, height: Int)?
-        var chosenMedia = post
+    private static func imageCandidates(in media: [String: Any]) -> [(url: URL, width: Int, height: Int)] {
+        let versions = (media["image_versions2"] as? [String: Any])?["candidates"] as? [[String: Any]] ?? []
+        var result: [(url: URL, width: Int, height: Int)] = []
+        for version in versions {
+            guard let raw = version["url"] as? String else { continue }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http", url.host != nil else {
+                // Ignore `blob:` and any non-HTTP values.
+                continue
+            }
+            let width = (version["width"] as? NSNumber)?.intValue ?? 0
+            let height = (version["height"] as? NSNumber)?.intValue ?? 0
+            result.append((url, width, height))
+        }
+        return result
+    }
 
-        if let main = bestVideo(in: post) {
-            chosen = main
-        } else if let carousel = post["carousel_media"] as? [[String: Any]] {
+    private static func bestImage(in media: [String: Any]) -> (url: URL, width: Int, height: Int)? {
+        let candidates = imageCandidates(in: media)
+        return candidates.max { lhs, rhs in
+            let lhsArea = lhs.width * lhs.height
+            let rhsArea = rhs.width * rhs.height
+            if lhsArea != rhsArea { return lhsArea < rhsArea }
+            return lhs.width < rhs.width
+        }
+    }
+
+    private static func buildResolution(from post: [String: Any], reference: ThreadsPostReference) throws -> ThreadsResolution {
+        var chosenVideo: (url: URL, width: Int, height: Int)?
+        var chosenVideoMedia = post
+        var images: [ThreadsImage] = []
+
+        let carousel = post["carousel_media"] as? [[String: Any]] ?? []
+        let mediaType = (post["media_type"] as? NSNumber)?.intValue
+
+        if !carousel.isEmpty {
+            // Image items become selectable images; video items stay on the video path.
+            for item in carousel {
+                let itemType = (item["media_type"] as? NSNumber)?.intValue
+                if itemType == 2 { continue }
+                if itemType != 1, !videoCandidates(in: item).isEmpty { continue }
+                guard let image = bestImage(in: item) else { continue }
+                images.append(ThreadsImage(
+                    index: images.count + 1,
+                    url: image.url,
+                    width: image.width,
+                    height: image.height
+                ))
+            }
+
             if let item = carousel.first(where: { !videoCandidates(in: $0).isEmpty }),
                let video = bestVideo(in: item) {
-                chosen = video
-                chosenMedia = item
-            } else if !(post["video_dash_manifest"] as? String ?? "").isEmpty {
-                throw ThreadsError.unsupportedMedia("此貼文僅提供 DASH 串流格式，沒有可下載的漸進式 MP4")
-            } else if carousel.contains(where: { hasRawVideoVersions(in: $0) }) {
-                throw ThreadsError.unsupportedMedia("找不到可下載的 HTTP 影片來源（已忽略 blob: 瀏覽器播放網址）")
-            } else {
-                throw ThreadsError.noVideo
+                chosenVideo = video
+                chosenVideoMedia = item
             }
-        } else if hasRawVideoVersions(in: post) {
-            throw ThreadsError.unsupportedMedia("找不到可下載的 HTTP 影片來源（已忽略 blob: 瀏覽器播放網址）")
-        } else if !(post["video_dash_manifest"] as? String ?? "").isEmpty
-                    || post["giphy_media_info"] is [String: Any] {
-            throw ThreadsError.unsupportedMedia("找不到漸進式 MP4 影片來源")
+        } else if let main = bestVideo(in: post) {
+            chosenVideo = main
         } else {
-            throw ThreadsError.noVideo
+            // A video post's `image_versions2` is only its thumbnail, so only
+            // photo posts (media_type 1) are treated as image posts.
+            let hasVideoSignals = hasRawVideoVersions(in: post)
+                || !(post["video_dash_manifest"] as? String ?? "").isEmpty
+                || post["giphy_media_info"] is [String: Any]
+                || mediaType == 2
+                || mediaType == 8
+            if mediaType == 1 || (mediaType == nil && !hasVideoSignals),
+               let image = bestImage(in: post) {
+                images = [ThreadsImage(index: 1, url: image.url, width: image.width, height: image.height)]
+            }
         }
 
-        guard let video = chosen else { throw ThreadsError.noVideo }
+        if chosenVideo == nil && images.isEmpty {
+            if !carousel.isEmpty {
+                if !(post["video_dash_manifest"] as? String ?? "").isEmpty {
+                    throw ThreadsError.unsupportedMedia("此貼文僅提供 DASH 串流格式，沒有可下載的漸進式 MP4")
+                } else if carousel.contains(where: { hasRawVideoVersions(in: $0) }) {
+                    throw ThreadsError.unsupportedMedia("找不到可下載的 HTTP 影片來源（已忽略 blob: 瀏覽器播放網址）")
+                }
+            } else if hasRawVideoVersions(in: post) {
+                throw ThreadsError.unsupportedMedia("找不到可下載的 HTTP 影片來源（已忽略 blob: 瀏覽器播放網址）")
+            } else if !(post["video_dash_manifest"] as? String ?? "").isEmpty
+                        || post["giphy_media_info"] is [String: Any] {
+                throw ThreadsError.unsupportedMedia("找不到漸進式 MP4 影片來源")
+            }
+            throw ThreadsError.noVideo
+        }
 
         let user = post["user"] as? [String: Any]
         let username = (user?["username"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let caption = ((post["caption"] as? [String: Any])?["text"] as? String)
             ?? (post["accessibility_caption"] as? String)
             ?? ""
-        let title = sanitizedTitle(caption, shortcode: reference.shortcode)
+        let fallbackKind = chosenVideo == nil ? "圖片" : "影片"
+        let title = sanitizedTitle(caption, shortcode: reference.shortcode, fallbackKind: fallbackKind)
         let permalink = (post["permalink"] as? String).flatMap { URL(string: $0) }
             ?? reference.canonicalURL
 
-        let thumbnail = (((chosenMedia["image_versions2"] as? [String: Any])?["candidates"] as? [[String: Any]])
-            ?? ((post["image_versions2"] as? [String: Any])?["candidates"] as? [[String: Any]]))?
-            .compactMap { $0["url"] as? String }
-            .first(where: { $0.lowercased().hasPrefix("https://") || $0.lowercased().hasPrefix("http://") })
+        let thumbnail: String?
+        if let firstImage = images.first {
+            thumbnail = firstImage.url.absoluteString
+        } else {
+            thumbnail = (((chosenVideoMedia["image_versions2"] as? [String: Any])?["candidates"] as? [[String: Any]])
+                ?? ((post["image_versions2"] as? [String: Any])?["candidates"] as? [[String: Any]]))?
+                .compactMap { $0["url"] as? String }
+                .first(where: { $0.lowercased().hasPrefix("https://") || $0.lowercased().hasPrefix("http://") })
+        }
 
-        let duration = parseDuration(fromDASHManifest: post["video_dash_manifest"] as? String)
-            ?? durationString(seconds: parseDuration(fromISO8601: post["video_duration"] as? String))
+        let duration: String?
+        if chosenVideo != nil {
+            duration = parseDuration(fromDASHManifest: post["video_dash_manifest"] as? String)
+                ?? durationString(seconds: parseDuration(fromISO8601: post["video_duration"] as? String))
+        } else {
+            duration = "\(images.count) 張圖片"
+        }
 
         let info = YTDLPVideoInfo(
             id: reference.shortcode,
@@ -340,17 +441,22 @@ nonisolated enum ThreadsResolver {
             webpageUrl: permalink.absoluteString,
             durationString: duration
         )
-        return ThreadsResolution(info: info, mediaURL: video.url, postURL: permalink)
+        return ThreadsResolution(
+            info: info,
+            videoURL: chosenVideo?.url,
+            postURL: permalink,
+            images: images
+        )
     }
 
-    private static func sanitizedTitle(_ caption: String, shortcode: String) -> String {
+    private static func sanitizedTitle(_ caption: String, shortcode: String, fallbackKind: String) -> String {
         let collapsed = caption
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if collapsed.isEmpty {
-            return "Threads 影片 \(shortcode)"
+            return "Threads \(fallbackKind) \(shortcode)"
         }
         return String(collapsed.prefix(100))
     }

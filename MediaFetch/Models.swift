@@ -67,6 +67,76 @@ nonisolated struct YTDLPVideoInfo: Codable, Sendable {
     }
 }
 
+nonisolated enum ThreadsImageFormat: String, CaseIterable, Identifiable, Sendable {
+    case original = "原始格式"
+    case jpeg = "JPG"
+    case png = "PNG"
+    case heic = "HEIC"
+    case avif = "AVIF"
+
+    var id: String { rawValue }
+
+    /// File extension for converted images; `nil` keeps the original format.
+    var fileExtension: String? {
+        switch self {
+        case .original: return nil
+        case .jpeg: return "jpg"
+        case .png: return "png"
+        case .heic: return "heic"
+        case .avif: return "avif"
+        }
+    }
+
+    /// Format name accepted by `/usr/bin/sips -s format`.
+    var sipsFormat: String? {
+        switch self {
+        case .original: return nil
+        case .jpeg: return "jpeg"
+        case .png: return "png"
+        case .heic: return "heic"
+        case .avif: return "avif"
+        }
+    }
+}
+
+nonisolated enum ThreadsImageMaxDimension: Int, CaseIterable, Identifiable, Sendable {
+    case original = 0
+    case px2160 = 2160
+    case px1440 = 1440
+    case px1080 = 1080
+    case px720 = 720
+    case px480 = 480
+
+    var id: Int { rawValue }
+
+    var label: String {
+        self == .original ? "原始尺寸" : "\(rawValue)px"
+    }
+
+    var maxPixel: Int? {
+        self == .original ? nil : rawValue
+    }
+}
+
+nonisolated enum ThreadsImageQuality: String, CaseIterable, Identifiable, Sendable {
+    case original = "原始畫質"
+    case high = "高畫質 (95%)"
+    case standard = "標準 (80%)"
+    case compact = "輕量 (60%)"
+
+    var id: String { rawValue }
+
+    /// Quality value passed to `sips -s formatOptions`.
+    var formatOptions: Int? {
+        switch self {
+        case .original: return nil
+        case .high: return 95
+        case .standard: return 80
+        case .compact: return 60
+        }
+    }
+}
+
 nonisolated struct DownloadOptions: Sendable {
     var url: String = ""
     var source: VideoSource = .auto
@@ -78,6 +148,10 @@ nonisolated struct DownloadOptions: Sendable {
     var cookiesFilePath: String = ""
     var downloadPlaylist: Bool = false
     var audioQuality = "0"
+    // Threads 圖片下載選項
+    var threadsImageFormat: ThreadsImageFormat = .original
+    var threadsImageMaxDimension: ThreadsImageMaxDimension = .original
+    var threadsImageQuality: ThreadsImageQuality = .original
 }
 
 nonisolated enum DownloadState: String, Codable, Sendable {
@@ -104,6 +178,8 @@ class DownloadTask: Identifiable, ObservableObject {
     @Published var isLogExpanded: Bool = false
 
     var process: Process?
+    /// Cancels work that does not run through a `Process` (for example Threads image downloads).
+    var cancelHandler: (() -> Void)?
     let subscriptionID: UUID?
     let subscriptionVideoID: String?
     var onUpdate: (() -> Void)?
@@ -123,6 +199,10 @@ class DownloadTask: Identifiable, ObservableObject {
     func cancel() {
         if process?.isRunning == true {
             process?.terminate()
+            state = .cancelled
+            appendLog("\n=== 任務已由使用者取消 ===")
+        } else if let cancelHandler, state != .completed && state != .failed && state != .cancelled {
+            cancelHandler()
             state = .cancelled
             appendLog("\n=== 任務已由使用者取消 ===")
         }

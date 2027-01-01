@@ -95,9 +95,9 @@ struct ThreadsHarness {
                 ["width": 720, "height": 1280, "url": "https://scontent.example.cdninstagram.com/v/progressive.mp4"]
             ])
             let res = try ThreadsResolver.parseResolution(html: html(post: post), reference: reference())
-            check("blob URL is ignored in favour of https URL", res.mediaURL.absoluteString == "https://scontent.example.cdninstagram.com/v/progressive.mp4", res.mediaURL.absoluteString)
+            check("blob URL is ignored in favour of https URL", (res.videoURL?.absoluteString ?? "") == "https://scontent.example.cdninstagram.com/v/progressive.mp4", (res.videoURL?.absoluteString ?? ""))
             check("offline metadata extracted", res.info.title == "Local fixture caption" && res.info.uploader == "tester" && res.info.id == "LOCAL12345")
-            check("highest resolution among http candidates", res.mediaURL.absoluteString.contains("progressive"))
+            check("highest resolution among http candidates", (res.videoURL?.absoluteString ?? "").contains("progressive"))
         } catch {
             check("blob URL is ignored in favour of https URL", false, "\(error)")
         }
@@ -167,9 +167,91 @@ struct ThreadsHarness {
                 ["media_type": 2, "video_versions": [["width": 720, "height": 1280, "url": "https://example.com/carousel.mp4"]]]
             ]
             let res = try ThreadsResolver.parseResolution(html: html(post: carousel), reference: reference())
-            check("carousel picks video item", res.mediaURL.absoluteString == "https://example.com/carousel.mp4", res.mediaURL.absoluteString)
+            check("carousel picks video item", (res.videoURL?.absoluteString ?? "") == "https://example.com/carousel.mp4", (res.videoURL?.absoluteString ?? ""))
+            check("mixed carousel exposes its image items", res.images.count == 1 && res.images.first?.url.absoluteString == "https://example.com/a.jpg", "count=\(res.images.count)")
         } catch {
             check("carousel picks video item", false, "\(error)")
+        }
+
+        do {
+            var imagePost = basePost()
+            imagePost["media_type"] = 1
+            imagePost["video_versions"] = NSNull()
+            imagePost["image_versions2"] = ["candidates": [
+                ["width": 640, "height": 480, "url": "https://example.com/small.jpg"],
+                ["width": 1350, "height": 1800, "url": "https://example.com/large.jpg"],
+                ["width": 9999, "height": 9999, "url": "blob:https://www.threads.com/image"]
+            ]]
+            let res = try ThreadsResolver.parseResolution(html: html(post: imagePost), reference: reference())
+            check("single image post resolves", res.hasImages && !res.hasVideo && res.images.count == 1, "images=\(res.images.count) video=\(res.hasVideo)")
+            check("single image picks largest https candidate", res.images.first?.url.absoluteString == "https://example.com/large.jpg" && res.images.first?.width == 1350 && res.images.first?.height == 1800, res.images.first?.url.absoluteString ?? "nil")
+            check("image post title falls back cleanly", res.info.title == "Local fixture caption" && res.info.durationString == "1 張圖片", "\(res.info.title ?? "nil") / \(res.info.durationString ?? "nil")")
+        } catch {
+            check("single image post resolves", false, "\(error)")
+        }
+
+        do {
+            var carousel = basePost()
+            carousel["media_type"] = 8
+            carousel["video_versions"] = NSNull()
+            carousel["carousel_media"] = [
+                ["media_type": 1, "image_versions2": ["candidates": [["width": 1080, "height": 1440, "url": "https://example.com/1.jpg"]]]],
+                ["media_type": 8, "image_versions2": ["candidates": [["width": 720, "height": 960, "url": "https://example.com/2.jpg"], ["width": 1080, "height": 1440, "url": "https://example.com/2-best.jpg"]]]],
+                ["media_type": 1, "image_versions2": ["candidates": [["url": "blob:https://www.threads.com/x"]]]]
+            ]
+            let res = try ThreadsResolver.parseResolution(html: html(post: carousel), reference: reference())
+            check("image carousel keeps order and renumbers", res.images.map(\.index) == [1, 2] && res.images.map(\.url.absoluteString) == ["https://example.com/1.jpg", "https://example.com/2-best.jpg"], res.images.map(\.url.absoluteString).joined(separator: " | "))
+            check("image carousel has no video", !res.hasVideo && res.info.durationString == "2 張圖片", res.info.durationString ?? "nil")
+        } catch {
+            check("image carousel keeps order and renumbers", false, "\(error)")
+        }
+
+        do {
+            // A video post's `image_versions2` is only the thumbnail and must not be offered as a photo download.
+            let videoPost = basePost(videoVersions: [["width": 720, "height": 1280, "url": "https://example.com/v.mp4"]])
+            var withThumb = videoPost
+            withThumb["image_versions2"] = ["candidates": [["width": 720, "height": 1280, "url": "https://example.com/thumb.jpg"]]]
+            let res = try ThreadsResolver.parseResolution(html: html(post: withThumb), reference: reference())
+            check("video post thumbnail is not treated as image post", res.hasVideo && !res.hasImages, "images=\(res.images.count)")
+        } catch {
+            check("video post thumbnail is not treated as image post", false, "\(error)")
+        }
+
+        // ---------- 2b. Download-complete notification text ----------
+        print("\n== Download notification text ==")
+        do {
+            let video = DownloadNotificationBuilder.completed(
+                title: "  My video  ",
+                uploader: "alvinfoo",
+                mediaSummary: "0:25",
+                urlString: "https://www.threads.com/@alvinfoo/post/DJULD4lpPsY"
+            )
+            check("notification title/subtitle for titled task", video.title == "下載完成" && video.subtitle == "My video", "\(video.title) / \(video.subtitle)")
+            check("notification body mentions uploader", video.body == "alvinfoo 的內容已下載完成", video.body)
+
+            let images = DownloadNotificationBuilder.completed(
+                title: "Photo dump",
+                uploader: "iam_ejf",
+                mediaSummary: "3 張圖片",
+                urlString: "https://www.threads.com/@iam_ejf/post/DhkxDoqjnDM"
+            )
+            check("notification body mentions image count", images.body == "3 張圖片已下載完成", images.body)
+
+            let fallback = DownloadNotificationBuilder.completed(
+                title: "   ",
+                uploader: nil,
+                mediaSummary: nil,
+                urlString: "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+            )
+            check("notification falls back to host and generic body", fallback.subtitle == "www.youtube.com" && fallback.body == "檔案已下載完成", "\(fallback.subtitle) / \(fallback.body)")
+
+            let long = DownloadNotificationBuilder.completed(
+                title: String(repeating: "長", count: 200),
+                uploader: nil,
+                mediaSummary: nil,
+                urlString: "https://example.com"
+            )
+            check("notification subtitle truncated to 90 chars", long.subtitle.count == 90, "\(long.subtitle.count)")
         }
 
         // ---------- 3. Live public Threads video post ----------
@@ -179,9 +261,9 @@ struct ThreadsHarness {
             let res = try await ThreadsResolver.resolve(url: "https://www.threads.com/@alvinfoo/post/DJULD4lpPsY")
             videoResolution = res
             print("  title=\(res.info.title ?? "nil") uploader=\(res.info.uploader ?? "nil") duration=\(res.info.durationString ?? "nil")")
-            print("  media scheme=\(res.mediaURL.scheme ?? "nil") host=\(res.mediaURL.host ?? "nil") path=\(res.mediaURL.path.prefix(40))")
+            print("  media scheme=\(res.videoURL?.scheme ?? "nil") host=\(res.videoURL?.host ?? "nil") path=\(res.videoURL?.path.prefix(40) ?? "")")
             check("resolve video post", !(res.info.title ?? "").isEmpty && res.info.uploader == "alvinfoo")
-            check("media URL is direct https (not blob)", res.mediaURL.scheme == "https")
+            check("media URL is direct https (not blob)", res.videoURL?.scheme == "https")
             check("duration parsed from DASH manifest", res.info.durationString != nil, res.info.durationString ?? "")
             check("thumbnail is https", (res.info.thumbnailURL?.scheme ?? "") == "https")
             check("webpage URL", (res.info.webpageUrl ?? "").contains("/post/DJULD4lpPsY"), res.info.webpageUrl ?? "")
@@ -190,7 +272,7 @@ struct ThreadsHarness {
         }
 
         if let res = videoResolution {
-            var head = URLRequest(url: res.mediaURL)
+            var head = URLRequest(url: res.videoURL!)
             head.httpMethod = "HEAD"
             if let (_, resp) = try? await URLSession.shared.data(for: head), let http = resp as? HTTPURLResponse {
                 check("media HEAD reachable", http.statusCode == 200, "HTTP \(http.statusCode) type=\(http.value(forHTTPHeaderField: "Content-Type") ?? "?")")
@@ -201,7 +283,7 @@ struct ThreadsHarness {
 
         do {
             let res = try await ThreadsResolver.resolve(url: "https://www.threads.com/t/DJULD4lpPsY")
-            check("resolve /t/ short link", res.info.id == "DJULD4lpPsY" && res.mediaURL.scheme == "https")
+            check("resolve /t/ short link", res.info.id == "DJULD4lpPsY" && res.videoURL?.scheme == "https")
         } catch {
             check("resolve /t/ short link", false, "\(error.localizedDescription)")
         }
@@ -209,7 +291,7 @@ struct ThreadsHarness {
         do {
             let res = try await ThreadsResolver.resolve(url: "https://www.threads.com/@hal2400ai/post/DQdLh4JiHfK")
             print("  second post: title=\(res.info.title ?? "nil") uploader=\(res.info.uploader ?? "nil")")
-            check("resolve second public video post (renamed handle)", res.mediaURL.scheme == "https" && res.info.uploader != nil, res.info.uploader ?? "")
+            check("resolve second public video post (renamed handle)", res.videoURL?.scheme == "https" && res.info.uploader != nil, res.info.uploader ?? "")
         } catch {
             check("resolve second public video post (renamed handle)", false, "\(error.localizedDescription)")
         }
@@ -230,7 +312,7 @@ struct ThreadsHarness {
             opts.videoFormat = "mp4"
             let task = DownloadTask(url: postURL, info: res.info)
             do {
-                try await YTDLPService.startThreadsDownload(task: task, options: opts, destination: outDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.mediaURL)
+                try await YTDLPService.startThreadsDownload(task: task, options: opts, destination: outDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.videoURL!)
                 let files = (try? fm.contentsOfDirectory(at: outDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
                 let mp4 = files.first(where: { $0.pathExtension.lowercased() == "mp4" })
                 let size = (try? mp4?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -250,7 +332,7 @@ struct ThreadsHarness {
             mkvOpts.videoFormat = "mkv"
             let mkvTask = DownloadTask(url: postURL, info: res.info)
             do {
-                try await YTDLPService.startThreadsDownload(task: mkvTask, options: mkvOpts, destination: mkvDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.mediaURL)
+                try await YTDLPService.startThreadsDownload(task: mkvTask, options: mkvOpts, destination: mkvDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.videoURL!)
                 let files = (try? fm.contentsOfDirectory(at: mkvDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
                 let mkv = files.first(where: { $0.pathExtension.lowercased() == "mkv" })
                 let size = (try? mkv?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -270,7 +352,7 @@ struct ThreadsHarness {
             aopts.audioQuality = "128K"
             let atask = DownloadTask(url: postURL, info: res.info)
             do {
-                try await YTDLPService.startThreadsDownload(task: atask, options: aopts, destination: audioDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.mediaURL)
+                try await YTDLPService.startThreadsDownload(task: atask, options: aopts, destination: audioDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.videoURL!)
                 let files = (try? fm.contentsOfDirectory(at: audioDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
                 let mp3 = files.first(where: { $0.pathExtension.lowercased() == "mp3" })
                 let size = (try? mp3?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -290,7 +372,7 @@ struct ThreadsHarness {
             m4aOpts.audioQuality = "0"
             let m4aTask = DownloadTask(url: postURL, info: res.info)
             do {
-                try await YTDLPService.startThreadsDownload(task: m4aTask, options: m4aOpts, destination: m4aDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.mediaURL)
+                try await YTDLPService.startThreadsDownload(task: m4aTask, options: m4aOpts, destination: m4aDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.videoURL!)
                 let files = (try? fm.contentsOfDirectory(at: m4aDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
                 let m4a = files.first(where: { $0.pathExtension.lowercased() == "m4a" })
                 let size = (try? m4a?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -310,7 +392,7 @@ struct ThreadsHarness {
             flacOpts.audioQuality = "0"
             let flacTask = DownloadTask(url: postURL, info: res.info)
             do {
-                try await YTDLPService.startThreadsDownload(task: flacTask, options: flacOpts, destination: flacDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.mediaURL)
+                try await YTDLPService.startThreadsDownload(task: flacTask, options: flacOpts, destination: flacDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.videoURL!)
                 let files = (try? fm.contentsOfDirectory(at: flacDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
                 let flac = files.first(where: { $0.pathExtension.lowercased() == "flac" })
                 let size = (try? flac?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -364,7 +446,7 @@ struct ThreadsHarness {
             webmOpts.videoFormat = "webm"
             let webmTask = DownloadTask(url: webmOpts.url, info: res.info)
             do {
-                try await YTDLPService.startThreadsDownload(task: webmTask, options: webmOpts, destination: webmDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.mediaURL)
+                try await YTDLPService.startThreadsDownload(task: webmTask, options: webmOpts, destination: webmDir, ytdlpPath: ytdlp, ffmpegPath: ffmpeg, info: res.info, mediaURL: res.videoURL!)
                 check("WebM request rejected with clear error", false, "unexpected success")
             } catch let e as ThreadsError {
                 check("WebM request rejected with clear error", e.errorDescription?.contains("僅支援 MP4 或 MKV") == true, e.errorDescription ?? "")
@@ -403,13 +485,161 @@ struct ThreadsHarness {
         } catch {
             check("text-only post -> noVideo", false, "\(error)")
         }
+        var imageResolution: ThreadsResolution?
         do {
-            _ = try await ThreadsResolver.resolve(url: "https://www.threads.net/@jeremymonteiro/post/C75oCRpSTq4")
-            check("image-only post -> noVideo", false, "unexpected success")
-        } catch let e as ThreadsError {
-            check("image-only post -> noVideo", e == .noVideo, e.errorDescription ?? "")
+            let res = try await ThreadsResolver.resolve(url: "https://www.threads.net/@jeremymonteiro/post/C75oCRpSTq4")
+            imageResolution = res
+            print("  image post: count=\(res.images.count) size=\(res.images.first?.dimensionText ?? "nil") title=\(res.info.title ?? "nil")")
+            check("image-only post resolves to images", res.hasImages && !res.hasVideo && res.images.count == 1, "images=\(res.images.count)")
+            check("image URL is direct https (not blob)", res.images.first?.url.scheme == "https")
+            check("image picks original resolution", (res.images.first?.width ?? 0) >= 1350 && (res.images.first?.height ?? 0) >= 1800, res.images.first?.dimensionText ?? "nil")
         } catch {
-            check("image-only post -> noVideo", false, "\(error)")
+            check("image-only post resolves to images", false, "\(error)")
+        }
+
+        // ---------- 6b. Live multi-image carousel + image download options ----------
+        print("\n== Live: Threads image carousel & download options ==")
+        var carouselResolution: ThreadsResolution?
+        do {
+            let res = try await ThreadsResolver.resolve(url: "https://www.threads.com/@iam_ejf/post/DhkxDoqjnDM")
+            carouselResolution = res
+            print("  carousel: images=\(res.images.count) hasVideo=\(res.hasVideo) title=\(res.info.title ?? "nil")")
+            check("image carousel resolves multiple images", res.images.count >= 2 && res.images.map(\.index) == Array(1...res.images.count), "count=\(res.images.count)")
+            check("carousel image URLs are https", res.images.allSatisfy { $0.url.scheme == "https" })
+        } catch {
+            check("image carousel resolves multiple images", false, "\(error)")
+        }
+
+        if let res = imageResolution {
+            // 1. Original format, single image.
+            do {
+                let dir = workRoot.appendingPathComponent("img-original")
+                let task = DownloadTask(url: res.info.webpageUrl ?? "", info: res.info)
+                var opts = DownloadOptions()
+                opts.source = .threads
+                try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: [1])
+                let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
+                let size = (try? files.first?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                print("  original files=\(files.map(\.lastPathComponent)) size=\(size) state=\(task.state.rawValue)")
+                check("image original download completed", task.state == .completed && files.count == 1 && size > 20_000, "count=\(files.count) size=\(size)")
+                check("image single file has no numeric suffix", files.first.map { !$0.deletingPathExtension().lastPathComponent.contains("_01") } ?? false, files.first?.lastPathComponent ?? "nil")
+                check("image log hides signed CDN URL", !task.log.contains("cdninstagram.com") && !task.log.contains("fbcdn.net"), String(task.log.prefix(120)))
+            } catch {
+                check("image original download completed", false, "\(error.localizedDescription)")
+            }
+
+            // 2. Convert to PNG and shrink to 480px max edge; quality option alone on JPEG.
+            do {
+                let dir = workRoot.appendingPathComponent("img-png")
+                let task = DownloadTask(url: res.info.webpageUrl ?? "", info: res.info)
+                var opts = DownloadOptions()
+                opts.source = .threads
+                opts.threadsImageFormat = .png
+                opts.threadsImageMaxDimension = .px480
+                try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: [1])
+                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                let png = files.first(where: { $0.pathExtension.lowercased() == "png" })
+                var pixelText = ""
+                var dimensionsOK = false
+                if let png {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/bin/sips")
+                    p.arguments = ["-g", "pixelWidth", "-g", "pixelHeight", png.path]
+                    let pipe = Pipe()
+                    p.standardOutput = pipe
+                    try? p.run()
+                    p.waitUntilExit()
+                    pixelText = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    let nums = pixelText.split(separator: "\n").compactMap { line -> Int? in
+                        guard let range = line.range(of: ": ") else { return nil }
+                        return Int(line[range.upperBound...].trimmingCharacters(in: .whitespaces))
+                    }
+                    dimensionsOK = nums.count >= 2 && max(nums[0], nums[1]) == 480
+                }
+                print("  png file=\(png?.lastPathComponent ?? "nil") pixels=\(pixelText.replacingOccurrences(of: "\n", with: " ")) state=\(task.state.rawValue)")
+                check("image PNG conversion + 480px resize", task.state == .completed && png != nil && dimensionsOK, pixelText.replacingOccurrences(of: "\n", with: " "))
+            } catch {
+                check("image PNG conversion + 480px resize", false, "\(error.localizedDescription)")
+            }
+
+            do {
+                let dir = workRoot.appendingPathComponent("img-jpg-q60")
+                let task = DownloadTask(url: res.info.webpageUrl ?? "", info: res.info)
+                var opts = DownloadOptions()
+                opts.source = .threads
+                opts.threadsImageQuality = .compact
+                try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: [1])
+                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                let jpg = files.first(where: { $0.pathExtension.lowercased() == "jpg" })
+                check("image quality-only option keeps original size", task.state == .completed && jpg != nil, files.map(\.lastPathComponent).joined(separator: ","))
+            } catch {
+                check("image quality-only option keeps original size", false, "\(error.localizedDescription)")
+            }
+
+            // 3. Invalid selection -> clear error, nothing saved.
+            do {
+                let dir = workRoot.appendingPathComponent("img-missing")
+                let task = DownloadTask(url: res.info.webpageUrl ?? "", info: res.info)
+                var opts = DownloadOptions()
+                opts.source = .threads
+                do {
+                    try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: [99])
+                    check("missing image index rejected", false, "unexpected success")
+                } catch let e as ThreadsImageDownloadError {
+                    if case .imageUnavailable(let idx) = e {
+                        check("missing image index rejected", idx == 99, e.localizedDescription)
+                    } else {
+                        check("missing image index rejected", false, "\(e)")
+                    }
+                }
+                do {
+                    try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: [])
+                    check("empty selection rejected", false, "unexpected success")
+                } catch let e as ThreadsImageDownloadError {
+                    if case .noImagesSelected = e {
+                        check("empty selection rejected", true, e.localizedDescription)
+                    } else {
+                        check("empty selection rejected", false, "\(e)")
+                    }
+                }
+            } catch {
+                check("missing image index rejected", false, "\(error)")
+            }
+        }
+
+        if let res = carouselResolution, res.images.count >= 2 {
+            // 4. Custom selection from a carousel: only the picked images are saved, with their original numbering.
+            do {
+                let dir = workRoot.appendingPathComponent("img-carousel-custom")
+                let task = DownloadTask(url: res.info.webpageUrl ?? "", info: res.info)
+                var opts = DownloadOptions()
+                opts.source = .threads
+                let picked = [2, 1]
+                try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: picked)
+                let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
+                print("  custom selection files=\(files.map(\.lastPathComponent)) state=\(task.state.rawValue)")
+                check("carousel custom selection downloads only picked images", task.state == .completed && files.count == 2, "count=\(files.count)")
+                check("carousel selection uses requested order", files.first.map { $0.lastPathComponent.contains("_01") } ?? false && files.last.map { $0.lastPathComponent.contains("_02") } ?? false, files.map(\.lastPathComponent).joined(separator: " | "))
+                check("carousel multi-image log lists selected indices", task.log.contains("原貼文第 2, 1 張"), String(task.log.prefix(200)))
+            } catch {
+                check("carousel custom selection downloads only picked images", false, "\(error.localizedDescription)")
+            }
+
+            // 5. HEIC + AVIF conversions via sips.
+            do {
+                let dir = workRoot.appendingPathComponent("img-avif")
+                let task = DownloadTask(url: res.info.webpageUrl ?? "", info: res.info)
+                var opts = DownloadOptions()
+                opts.source = .threads
+                opts.threadsImageFormat = .avif
+                opts.threadsImageMaxDimension = .px720
+                opts.threadsImageQuality = .standard
+                try await ThreadsImageDownloadService.startDownload(task: task, options: opts, destination: dir, resolution: res, imageIndices: [1])
+                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                check("image AVIF conversion", task.state == .completed && files.contains(where: { $0.pathExtension.lowercased() == "avif" }), files.map(\.lastPathComponent).joined(separator: ","))
+            } catch {
+                check("image AVIF conversion", false, "\(error.localizedDescription)")
+            }
         }
 
         for raw in ["not a url", "https://www.youtube.com/watch?v=jNQXAC9IVRw", "https://www.threads.com/@alvinfoo"] {
