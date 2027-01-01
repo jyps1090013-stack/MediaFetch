@@ -42,7 +42,7 @@ nonisolated final class YTDLPService {
             process.waitUntilExit()
 
             if process.terminationStatus != 0 {
-                let errString = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "未知錯誤"
+                let errString = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? L10n.string("common.unknownError")
                 let message = friendlyErrorMessage(errString, options: options)
                 throw NSError(domain: "YTDLPError", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: message])
             }
@@ -53,7 +53,7 @@ nonisolated final class YTDLPService {
             do {
                 return try decoder.decode(YTDLPVideoInfo.self, from: outData)
             } catch {
-                throw NSError(domain: "YTDLPJSONError", code: -1, userInfo: [NSLocalizedDescriptionKey: "JSON 解析失敗：\(error.localizedDescription)"])
+                throw NSError(domain: "YTDLPJSONError", code: -1, userInfo: [NSLocalizedDescriptionKey: L10n.string("ytdlp.error.jsonParse", ["detail": .string(error.localizedDescription)])])
             }
         }.value
     }
@@ -110,7 +110,7 @@ nonisolated final class YTDLPService {
             await MainActor.run {
                 task.process = process
                 task.state = .downloading
-                task.log = "=== 開始下載 ===\n執行指令： yt-dlp \(commandLine)\n\n"
+                task.log = L10n.string("log.downloadStart", ["command": .string(commandLine)]) + "\n\n"
             }
 
             outPipe.fileHandleForReading.readabilityHandler = { fileHandle in
@@ -143,10 +143,10 @@ nonisolated final class YTDLPService {
                     if process.terminationStatus == 0 {
                         task.state = .completed
                         task.progress = 100.0
-                        task.appendLog("\n=== 下載順利完成 ===")
+                        task.appendLog("\n" + L10n.string("log.downloadCompleted"))
                     } else {
                         task.state = .failed
-                        task.appendLog("\n=== 下載失敗 (Exit Code: \(process.terminationStatus)) ===")
+                        task.appendLog("\n" + L10n.string("log.downloadFailed", ["code": .int(Int(process.terminationStatus))]))
                     }
                 }
             } catch {
@@ -154,7 +154,7 @@ nonisolated final class YTDLPService {
                 errPipe.fileHandleForReading.readabilityHandler = nil
                 await MainActor.run {
                     task.state = .failed
-                    task.appendLog("\n=== 發生嚴重例外錯誤 ===\n\(error.localizedDescription)")
+                    task.appendLog("\n" + L10n.string("log.fatalError", ["detail": .string(error.localizedDescription)]))
                 }
                 throw error
             }
@@ -177,7 +177,7 @@ nonisolated final class YTDLPService {
         mediaURL: URL
     ) async throws {
         if !options.isAudioOnly && options.videoFormat != "mp4" && options.videoFormat != "mkv" {
-            throw ThreadsError.unsupportedMedia("Threads 影片來源為 H.264/AAC MP4，僅支援 MP4 或 MKV 格式")
+            throw ThreadsError.unsupportedMedia(L10n.string("threads.error.mp4MkvOnly"))
         }
 
         // The signed CDN URL and title are only ever written to a private temp file and
@@ -189,7 +189,7 @@ nonisolated final class YTDLPService {
         var payload: [String: Any] = [
             "_type": "video",
             "id": info.id ?? "threads",
-            "title": info.title ?? "Threads 影片",
+            "title": info.title ?? L10n.string("threads.videoTitleFallback"),
             "ext": "mp4",
             "url": mediaURL.absoluteString,
             "webpage_url": info.webpageUrl ?? options.url,
@@ -248,7 +248,7 @@ nonisolated final class YTDLPService {
             await MainActor.run {
                 task.process = process
                 task.state = .downloading
-                task.log = "=== 開始下載 (Threads) ===\n貼文網址： \(postURLForLog)\n執行指令： \(commandLine)\n\n"
+                task.log = L10n.string("log.threadsDownloadStart", ["url": .string(postURLForLog), "command": .string(commandLine)]) + "\n\n"
             }
 
             outPipe.fileHandleForReading.readabilityHandler = { fileHandle in
@@ -283,10 +283,10 @@ nonisolated final class YTDLPService {
                     if process.terminationStatus == 0 {
                         task.state = .completed
                         task.progress = 100.0
-                        task.appendLog("\n=== 下載順利完成 ===")
+                        task.appendLog("\n" + L10n.string("log.downloadCompleted"))
                     } else {
                         task.state = .failed
-                        task.appendLog("\n=== 下載失敗 (Exit Code: \(process.terminationStatus)) ===")
+                        task.appendLog("\n" + L10n.string("log.downloadFailed", ["code": .int(Int(process.terminationStatus))]))
                     }
                 }
             } catch {
@@ -295,7 +295,7 @@ nonisolated final class YTDLPService {
                 let safeError = Self.redactSignedURLs(in: error.localizedDescription, secret: secretURL)
                 await MainActor.run {
                     task.state = .failed
-                    task.appendLog("\n=== 發生嚴重例外錯誤 ===\n\(safeError)")
+                    task.appendLog("\n" + L10n.string("log.fatalError", ["detail": .string(safeError)]))
                 }
                 throw error
             }
@@ -308,7 +308,7 @@ nonisolated final class YTDLPService {
     static func redactSignedURLs(in text: String, secret: String) -> String {
         var result = text
         if !secret.isEmpty {
-            result = result.replacingOccurrences(of: secret, with: "[已隱藏簽章媒體網址]")
+            result = result.replacingOccurrences(of: secret, with: L10n.string("log.redactedSignedURL"))
         }
         guard let regex = try? NSRegularExpression(
             pattern: #"https?://[^\s"'<>]*(?:cdninstagram\.com|fbcdn\.net)[^\s"'<>]*"#,
@@ -317,7 +317,7 @@ nonisolated final class YTDLPService {
             return result
         }
         let range = NSRange(location: 0, length: (result as NSString).length)
-        return regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "[已隱藏簽章媒體網址]")
+        return regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: L10n.string("log.redactedSignedURL"))
     }
 
     /// Inherit the user's environment (HOME, TMPDIR, ...) so cookies, config and
@@ -357,30 +357,32 @@ nonisolated final class YTDLPService {
     /// Turns Safari's TCC permission failure into a message that points the user
     /// to Full Disk Access instead of showing yt-dlp's raw `Errno 1` text.
     private static func friendlyErrorMessage(_ raw: String, options: DownloadOptions) -> String {
-        guard options.browserCookie == "Safari" else { return raw }
+        guard options.browserCookie == .safari else { return raw }
 
         if raw.contains("Operation not permitted") || raw.contains("PermissionError") {
-            return "無法讀取 Safari Cookie：\(SafariCookieAccess.fullDiskAccessExplanation)"
+            return L10n.string("createTask.safariCookie.unreadableWithDetail", ["detail": .string(SafariCookieAccess.fullDiskAccessExplanation)])
         }
         if raw.contains("could not find safari cookies database") {
-            return "找不到 Safari Cookie：\(SafariCookieAccess.noCookieDatabaseExplanation)"
+            return L10n.string("createTask.safariCookie.notFoundWithDetail", ["detail": .string(SafariCookieAccess.noCookieDatabaseExplanation)])
         }
         return raw
     }
 
     private static func cookieArguments(for options: DownloadOptions) -> [String] {
-        if options.browserCookie == "匯入 cookies.txt" {
+        switch options.browserCookie {
+        case .importFile:
             guard !options.cookiesFilePath.isEmpty else {
                 return []
             }
             return ["--cookies", options.cookiesFilePath]
+        case .none:
+            return []
+        case .safari, .chrome, .firefox, .edge:
+            guard let browserName = options.browserCookie.ytDLPBrowserName else {
+                return []
+            }
+            return ["--cookies-from-browser", browserName]
         }
-
-        if options.browserCookie != "None" {
-            return ["--cookies-from-browser", options.browserCookie.lowercased()]
-        }
-
-        return []
     }
 
     /// 更新下載任務的進度、速度、ETA 與狀態，必須在主執行緒呼叫。

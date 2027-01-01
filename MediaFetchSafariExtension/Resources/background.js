@@ -22,6 +22,15 @@ function isSupportedURL(value) {
     }
 }
 
+function localized(key, fallback) {
+    try {
+        const message = browser.i18n.getMessage(key);
+        return message || fallback;
+    } catch (_) {
+        return fallback;
+    }
+}
+
 async function flashBadge(text, title) {
     try {
         await browser.action.setBadgeText({ text });
@@ -31,7 +40,7 @@ async function flashBadge(text, title) {
     }
     setTimeout(() => {
         browser.action.setBadgeText({ text: "" }).catch(() => {});
-        browser.action.setTitle({ title: "在 MediaFetch 中開啟" }).catch(() => {});
+        browser.action.setTitle({ title: localized("actionTitle", "在 MediaFetch 中開啟") }).catch(() => {});
     }, 2500);
 }
 
@@ -48,7 +57,7 @@ browser.action.onClicked.addListener(async (tab) => {
     }
 
     if (!isSupportedURL(url)) {
-        await flashBadge("!", "MediaFetch：此頁面不支援");
+        await flashBadge("!", localized("unsupportedPage", "MediaFetch：此頁面不支援"));
         return;
     }
 
@@ -59,13 +68,13 @@ browser.action.onClicked.addListener(async (tab) => {
         });
 
         if (response && response.ok === true) {
-            await flashBadge("✓", "MediaFetch：已開啟");
+            await flashBadge("✓", localized("opened", "MediaFetch：已開啟"));
         } else {
             console.error("MediaFetch: native app did not open the URL", response);
-            await flashBadge("!", "MediaFetch：無法開啟");
+            await flashBadge("!", localized("openFailed", "MediaFetch：無法開啟"));
         }
     } catch (error) {
         console.error("MediaFetch: failed to contact the native app", error);
-        await flashBadge("!", "MediaFetch：無法開啟");
+        await flashBadge("!", localized("openFailed", "MediaFetch：無法開啟"));
     }
 });

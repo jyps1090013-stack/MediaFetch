@@ -17,6 +17,7 @@ struct YTDLPMacAppApp: App {
     @StateObject private var downloadManager = DownloadManager()
     @StateObject private var subscriptionManager = SubscriptionManager()
     @StateObject private var router = AppRouter()
+    @StateObject private var localizationManager = LocalizationManager()
 
     var body: some Scene {
         WindowGroup {
@@ -24,6 +25,8 @@ struct YTDLPMacAppApp: App {
                 .environmentObject(downloadManager)
                 .environmentObject(subscriptionManager)
                 .environmentObject(router)
+                .environmentObject(localizationManager)
+                .environment(\.locale, localizationManager.locale)
                 .frame(minWidth: 850, minHeight: 600)
                 .onAppear {
                     downloadManager.checkDependencies()
@@ -35,13 +38,13 @@ struct YTDLPMacAppApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About MediaFetch") {
+                Button(L10n.string("menu.about")) {
                     NSApplication.shared.orderFrontStandardAboutPanel()
                 }
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("NewDownloadTask") {
+                Button(L10n.string("menu.newDownloadTask")) {
                     NotificationCenter.default.post(
                         name: .newDownloadTask,
                         object: nil
@@ -50,15 +53,15 @@ struct YTDLPMacAppApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
 
-            CommandMenu("Tools") {
-                Button("ConverterTool") {
+            CommandMenu(L10n.string("menu.tools")) {
+                Button(L10n.string("menu.converter")) {
                     NotificationCenter.default.post(
                         name: .openConverter,
                         object: nil
                     )
                 }
 
-                Button("CheckDependencies") {
+                Button(L10n.string("menu.checkDependencies")) {
                     NotificationCenter.default.post(
                         name: .checkDependencies,
                         object: nil

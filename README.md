@@ -6,7 +6,7 @@ MediaFetch is an open-source macOS application designed to make downloading onli
 
 Built with SwiftUI, MediaFetch combines video downloading, media conversion, and subscription-based downloading in an application designed specifically for macOS.
 
-**Current version:** 1.1.0
+**Current version:** 1.2.0
 
 ## Screenshots｜應用程式展示
 
@@ -51,6 +51,9 @@ Built with SwiftUI, MediaFetch combines video downloading, media conversion, and
 - **Configurable tool paths** — Set custom executable paths for yt-dlp and FFmpeg in Settings.
 - **Configurable download directory** — Choose where downloaded files are saved.
 - **Modern Swift concurrency** — Download, conversion, and tool management code uses Swift concurrency with explicit main-actor isolation.
+- **Multilingual interface** — Built-in Traditional Chinese and English, switchable instantly in Settings (or follow the system language). Anyone can create and share JSON language packs; see [LANGUAGE_PACKS.md](LANGUAGE_PACKS.md).
+- **Threads images** — Download single images and multi-image carousels with per-image selection, format (original/JPG/PNG/HEIC/AVIF), size, and quality options.
+- **Safari extension** — Send the current YouTube, Bilibili, or Threads page to MediaFetch from Safari's toolbar; parsing starts automatically.
 - **Open source** — The source code is available for users to study, modify, and contribute to.
 
 ## Requirements
@@ -145,7 +148,7 @@ Supported options:
 Limitations and known compatibility issues:
 
 - Only **public** Threads posts are supported. Private, login-walled, deleted, or region-restricted posts cannot be accessed and show an error instead.
-- Text-only and image-only posts are rejected with a "no video" message.
+- Text-only posts are rejected with a "no media" message. Image and carousel posts are supported with per-image selection.
 - For carousel posts with multiple videos, only the first video item is downloaded.
 - Posts that only expose a DASH manifest or Giphy media are not supported.
 - Profile pages and playlists are not supported; pasting a profile URL returns an invalid-URL error. Threads URLs are not supported in Subscriptions.
@@ -153,6 +156,22 @@ Limitations and known compatibility issues:
 - WebM is not offered for Threads videos because the source is H.264/AAC MP4, which cannot be losslessly remuxed to WebM.
 - Threads parsing depends on the public post page structure and user-agent handling. Threads can change its markup or restrict unauthenticated access at any time, which may break parsing until MediaFetch is updated.
 - Because yt-dlp has no Threads extractor, downloading requires MediaFetch's built-in resolver; running yt-dlp directly on a Threads post URL still reports `Unsupported URL`.
+
+## Language
+
+MediaFetch 1.2.0 adds a full multilingual system. The interface ships in
+Traditional Chinese and English and switches instantly in **Settings >
+Language** — no restart needed. You can also follow the system language.
+Existing users keep Traditional Chinese after upgrading until they choose
+otherwise.
+
+Language packs are simple JSON files anyone can write and share. Import,
+export, and remove packs in Settings, or export a translation template with
+every key to start a new language. Missing translations fall back
+automatically, and packs are validated on import (they are plain data and
+are never executed). See [LANGUAGE_PACKS.md](LANGUAGE_PACKS.md) for the
+format, placeholders, and plural rules. The Safari extension follows the
+Safari/system language (Traditional Chinese and English).
 
 ## Building from Source
 
@@ -194,7 +213,7 @@ MediaFetch 是一個開源的 macOS 專案，希望透過簡潔、直覺的圖�
 
 本專案使用 SwiftUI 開發，整合影片下載、媒體轉檔與訂閱下載等工作流程，致力於提供符合 macOS 使用習慣的操作體驗。
 
-**目前版本：** 1.1.0
+**目前版本：** 1.2.0
 
 ## 功能特色
 
@@ -213,6 +232,9 @@ MediaFetch 是一個開源的 macOS 專案，希望透過簡潔、直覺的圖�
 - **可自訂工具路徑** — 可在設定頁面修改 yt-dlp 與 FFmpeg 的執行檔路徑。
 - **可自訂下載目錄** — 可選擇下載檔案的儲存位置。
 - **現代 Swift 並行架構** — 下載、轉檔與工具管理工作流程採用 Swift 並行機制，並明確標示主執行緒隔離。
+- **多語言介面** — 內建繁體中文與英文，可在設定中即時切換（或跟隨系統語言）；任何人都可以製作並分享 JSON 語言包，詳見 [LANGUAGE_PACKS.md](LANGUAGE_PACKS.md)。
+- **Threads 圖片** — 下載單張圖片與多圖輪播，可逐張勾選，並選擇格式（原始/JPG/PNG/HEIC/AVIF）、尺寸與畫質。
+- **Safari 擴充功能** — 從 Safari 工具列把目前的 YouTube、Bilibili 或 Threads 頁面送到 MediaFetch，自動開始解析。
 - **開源專案** — 公開原始碼，歡迎使用者研究、修改及參與開發。
 
 ## 系統需求
@@ -307,7 +329,7 @@ MediaFetch 會自動辨識 Threads 網址，以行動裝置瀏覽器 User-Agent 
 使用限制與已知相容性問題：
 
 - 僅支援**公開**的 Threads 貼文。私人、需要登入、已刪除或受地區限制的貼文無法存取，會顯示錯誤訊息。
-- 純文字或純圖片貼文會顯示「沒有可下載影片」的錯誤。
+- 純文字貼文會顯示「沒有可下載媒體」的錯誤；圖片與多圖輪播貼文支援逐張勾選下載。
 - 多影片的 carousel 貼文目前只會下載第一個影片項目。
 - 僅提供 DASH manifest 或 Giphy 媒體的貼文不支援。
 - 不支援個人檔案頁面與播放清單；貼上個人檔案網址會回傳網址格式錯誤。訂閱功能不支援 Threads 網址。
@@ -315,6 +337,18 @@ MediaFetch 會自動辨識 Threads 網址，以行動裝置瀏覽器 User-Agent 
 - Threads 影片不提供 WebM 格式，因為來源是 H.264/AAC MP4，無法無損轉封裝成 WebM。
 - Threads 解析依賴公開貼文頁面的 HTML/JSON 結構與 User-Agent 處理方式；若 Threads 變更頁面格式或限制未登入存取，解析可能失效，需更新 MediaFetch 才能恢復。
 - 由於 yt-dlp 沒有 Threads extractor，下載必須透過 MediaFetch 內建的解析器；直接以 yt-dlp 處理 Threads 貼文網址仍會回報 `Unsupported URL`。
+
+## 語言
+
+MediaFetch 1.2.0 加入完整的多語言系統。介面內建繁體中文與英文，在
+「設定 → 語言」即可即時切換、不需重新啟動，也可以選擇跟隨系統語言。
+現有使用者升級後預設維持繁體中文，不會突然切換。
+
+語言包是任何人都能撰寫與分享的簡單 JSON 檔案：可在設定中匯入、匯出、
+移除，或匯出含全部 key 的翻譯範本開始製作新語言。缺少的翻譯會自動
+fallback，匯入時會驗證語言包（純資料、不會被執行）。格式、佔位符與
+複數規則詳見 [LANGUAGE_PACKS.md](LANGUAGE_PACKS.md)。Safari 擴充功能
+跟隨 Safari／系統語言（繁體中文與英文）。
 
 ## 從原始碼建置
 

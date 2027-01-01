@@ -164,7 +164,7 @@ class DownloadManager: ObservableObject {
 
                 guard let mediaURL else {
                     task.state = .failed
-                    task.appendLog("\n=== Threads 下載失敗：此貼文找不到可下載的影片。 ===")
+                    task.appendLog("\n" + L10n.string("log.threadsDownloadFailedNoVideo"))
                     return
                 }
 
@@ -179,7 +179,7 @@ class DownloadManager: ObservableObject {
                 )
             } catch {
                 task.state = .failed
-                task.appendLog("\n=== Threads 下載失敗：\(error.localizedDescription) ===")
+                task.appendLog("\n" + L10n.string("log.threadsDownloadFailed", ["detail": .string(error.localizedDescription)]))
             }
         }
     }
@@ -187,7 +187,7 @@ class DownloadManager: ObservableObject {
     /// Adds a Threads image download (single image or selected images from a carousel).
     /// The post is re-resolved first because Threads CDN image URLs are signed and expire.
     func addThreadsImageTask(options: DownloadOptions, resolution: ThreadsResolution, imageIndices: [Int]) {
-        let task = DownloadTask(url: options.url, info: resolution.info)
+        let task = DownloadTask(url: options.url, info: resolution.info, imageCount: imageIndices.count)
         withAnimation { tasks.insert(task, at: 0) }
         observeCompletion(of: task)
 
@@ -213,7 +213,7 @@ class DownloadManager: ObservableObject {
                 }
             } catch {
                 task.state = .failed
-                task.appendLog("\n=== Threads 圖片下載失敗：\(error.localizedDescription) ===")
+                task.appendLog("\n" + L10n.string("log.threadsImageDownloadFailed", ["detail": .string(error.localizedDescription)]))
             }
         }
         task.cancelHandler = { work.cancel() }

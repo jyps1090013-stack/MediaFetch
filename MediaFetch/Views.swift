@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @EnvironmentObject var manager: DownloadManager
+    @EnvironmentObject var localization: LocalizationManager
     @EnvironmentObject var router: AppRouter
     @ObservedObject private var toolManager = ToolManager.shared
     @State private var selectedTab: String? = "downloads"
@@ -20,11 +21,11 @@ struct MainView: View {
         ZStack {
             NavigationSplitView {
                 List(selection: $selectedTab) {
-                    Label("下載任務", systemImage: "arrow.down.circle.fill").tag("downloads")
-                    Label("訂閱", systemImage: "antenna.radiowaves.left.and.right").tag("subscriptions")
-                    Label("轉檔工具", systemImage: "arrow.triangle.2.circlepath").tag("converter")
-                    Label("設定", systemImage: "gearshape.fill").tag("settings")
-                    Label("關於", systemImage: "info.circle.fill").tag("about")
+                    Label(L10n.string("sidebar.downloads"), systemImage: "arrow.down.circle.fill").tag("downloads")
+                    Label(L10n.string("sidebar.subscriptions"), systemImage: "antenna.radiowaves.left.and.right").tag("subscriptions")
+                    Label(L10n.string("sidebar.converter"), systemImage: "arrow.triangle.2.circlepath").tag("converter")
+                    Label(L10n.string("sidebar.settings"), systemImage: "gearshape.fill").tag("settings")
+                    Label(L10n.string("sidebar.about"), systemImage: "info.circle.fill").tag("about")
                 }
                 .navigationTitle("MediaFetch")
                 .listStyle(.sidebar)
@@ -48,7 +49,7 @@ struct MainView: View {
                                     createTaskID = UUID()
                                     isShowingCreateTask = true
                                 } label: {
-                                    Label("新增下載", systemImage: "plus")
+                                    Label(L10n.string("downloads.add"), systemImage: "plus")
                                 }
                             }
                         }
@@ -163,7 +164,7 @@ struct MainView: View {
                 Color(NSColor.windowBackgroundColor).ignoresSafeArea()
 
                 if manager.tasks.isEmpty {
-                    ContentUnavailableView("無任務", systemImage: "tray", description: Text("點擊右上角新增下載"))
+                    ContentUnavailableView(L10n.string("downloads.empty.title"), systemImage: "tray", description: Text(L10n.string("downloads.empty.hint")))
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 12) {
@@ -175,10 +176,10 @@ struct MainView: View {
                     }
                 }
             }
-            .navigationTitle("任務列表")
+            .navigationTitle(L10n.string("downloads.title"))
             .toolbar {
                 if !manager.tasks.isEmpty {
-                    Button("清除已完成", systemImage: "trash") { manager.removeCompleted() }
+                    Button(L10n.string("downloads.clearCompleted"), systemImage: "trash") { manager.removeCompleted() }
                 }
             }
         }
@@ -213,7 +214,7 @@ struct MainView: View {
                             .lineLimit(1)
 
                         HStack {
-                            Text(task.info?.uploader ?? "未知頻道")
+                            Text(task.info?.uploader ?? L10n.string("downloads.unknownChannel"))
                             Spacer()
                             Text(task.info?.durationString ?? "")
                         }
@@ -231,10 +232,10 @@ struct MainView: View {
                         }
 
                         HStack {
-                            Text(task.state.rawValue).foregroundColor(statusColor).fontWeight(.medium)
+                            Text(L10n.string(task.state.localizationKey)).foregroundColor(statusColor).fontWeight(.medium)
                             Spacer()
                             if task.state == .downloading {
-                                Text("\(task.speed) • 剩餘: \(task.eta)")
+                                Text(L10n.string("downloads.speedEta", ["speed": .string(task.speed), "eta": .string(task.eta)]))
                             }
                         }
                         .font(.caption2)
@@ -251,7 +252,7 @@ struct MainView: View {
                                 .foregroundColor(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("查看詳細日誌")
+                        .help(L10n.string("downloads.viewLog"))
 
                         if task.state == .downloading || task.state == .pending || task.state == .processing {
                             Button(action: { task.cancel() }) {
@@ -260,7 +261,7 @@ struct MainView: View {
                                     .foregroundColor(.red)
                             }
                             .buttonStyle(.plain)
-                            .help("取消下載")
+                            .help(L10n.string("downloads.cancel"))
                         }
                     }
                 }
@@ -316,7 +317,7 @@ struct MainView: View {
         private let initialURL: String
 
         @State private var showingErrorAlert = false
-        @State private var errorTitle = "解析失敗"
+        @State private var errorTitle = ""
         @State private var errorMessage = ""
 
         enum Phase { case input, configure }
@@ -324,11 +325,23 @@ struct MainView: View {
             case video = "影片"
             case images = "圖片"
             var id: String { rawValue }
+            var localizationKey: String {
+                switch self {
+                case .video: return "threads.mediaKind.video"
+                case .images: return "threads.mediaKind.images"
+                }
+            }
         }
         enum ThreadsImageSelectionMode: String, CaseIterable, Identifiable {
             case all = "全部圖片"
             case custom = "自訂選取"
             var id: String { rawValue }
+            var localizationKey: String {
+                switch self {
+                case .all: return "threads.imageSelection.all"
+                case .custom: return "threads.imageSelection.custom"
+                }
+            }
         }
 
         init(isPresented: Binding<Bool>, initialURL: String = "") {
@@ -339,13 +352,12 @@ struct MainView: View {
             self._options = State(initialValue: initialOptions)
         }
 
-        let cookies = ["None", "Safari", "Chrome", "Firefox", "Edge", "匯入 cookies.txt"]
         let vQualities = ["2160", "1440", "1080", "720", "480"]
         let vFormats = ["mp4", "mkv", "webm"]
         let threadsVFormats = ["mp4", "mkv"]
         let aFormats = ["mp3", "m4a", "flac"]
         let aQualities = [
-            ("0", "最佳品質"),
+            ("0", L10n.string("createTask.audioQuality.best")),
             ("320K", "320 kbps"),
             ("256K", "256 kbps"),
             ("192K", "192 kbps"),
@@ -355,7 +367,7 @@ struct MainView: View {
         var body: some View {
             VStack(spacing: 0) {
                 HStack {
-                    Text("新增下載任務").font(.headline)
+                    Text(L10n.string("createTask.title")).font(.headline)
                     Spacer()
                     Button(action: { isPresented = false }) {
                         Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
@@ -384,13 +396,13 @@ struct MainView: View {
             }
             .alert(errorTitle, isPresented: $showingErrorAlert) {
                 if options.source != .threads,
-                   options.browserCookie == "Safari",
+                   options.browserCookie == .safari,
                    safariCookieAccess == .needsFullDiskAccess {
-                    Button("開啟系統設定") {
+                    Button(L10n.string("common.openSystemSettings")) {
                         SafariCookieAccess.openFullDiskAccessSettings()
                     }
                 }
-                Button("確定", role: .cancel) { }
+                Button(L10n.string("common.ok"), role: .cancel) { }
             } message: {
                 Text(errorMessage)
             }
@@ -406,7 +418,7 @@ struct MainView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(.orange)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Safari Cookie 需要「完全取得磁碟存取權」")
+                        Text(L10n.string("createTask.safariCookie.title"))
                             .font(.caption)
                             .fontWeight(.semibold)
                         Text(SafariCookieAccess.fullDiskAccessExplanation)
@@ -416,11 +428,11 @@ struct MainView: View {
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 6) {
-                        Button("開啟設定") {
+                        Button(L10n.string("common.openSettings")) {
                             SafariCookieAccess.openFullDiskAccessSettings()
                         }
                         .controlSize(.small)
-                        Button("重新檢查") {
+                        Button(L10n.string("common.recheck")) {
                             refreshSafariCookieAccess()
                         }
                         .controlSize(.small)
@@ -438,7 +450,7 @@ struct MainView: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Button("重新檢查") {
+                    Button(L10n.string("common.recheck")) {
                         refreshSafariCookieAccess()
                     }
                     .controlSize(.small)
@@ -450,13 +462,13 @@ struct MainView: View {
         }
 
         private func refreshSafariCookieAccess() {
-            safariCookieAccess = options.browserCookie == "Safari" ? SafariCookieAccess.current() : .available
+            safariCookieAccess = options.browserCookie == .safari ? SafariCookieAccess.current() : .available
         }
 
         /// Returns false and presents an actionable alert when Safari cookies were
         /// requested but cannot be read. Must be called on the main actor.
         private func ensureSafariCookiesReadable() -> Bool {
-            guard options.browserCookie == "Safari", options.source != .threads else {
+            guard options.browserCookie == .safari, options.source != .threads else {
                 safariCookieAccess = .available
                 return true
             }
@@ -467,12 +479,12 @@ struct MainView: View {
             case .available:
                 return true
             case .needsFullDiskAccess:
-                errorTitle = "無法讀取 Safari Cookie"
+                errorTitle = L10n.string("createTask.safariCookie.unreadable")
                 errorMessage = SafariCookieAccess.fullDiskAccessExplanation
                 showingErrorAlert = true
                 return false
             case .noCookieDatabase:
-                errorTitle = "找不到 Safari Cookie"
+                errorTitle = L10n.string("createTask.safariCookie.notFound")
                 errorMessage = SafariCookieAccess.noCookieDatabaseExplanation
                 showingErrorAlert = true
                 return false
@@ -482,15 +494,15 @@ struct MainView: View {
         private var inputView: some View {
             VStack(spacing: 20) {
                 HStack {
-                    Picker("來源", selection: $options.source) {
+                    Picker(L10n.string("createTask.source"), selection: $options.source) {
                         ForEach(VideoSource.allCases) { source in
-                            Text(source.rawValue).tag(source)
+                            Text(L10n.string(source.localizationKey)).tag(source)
                         }
                     }
                     .pickerStyle(.menu)
                     .frame(width: 120)
 
-                    TextField("貼上影片網址 (YouTube / Bilibili / Threads)...", text: $options.url)
+                    TextField(L10n.string("createTask.urlPlaceholder"), text: $options.url)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.large)
                         .onChange(of: options.url) { _, newValue in
@@ -498,19 +510,19 @@ struct MainView: View {
                         }
                 }
 
-                if options.source != .threads, options.browserCookie == "Safari" {
+                if options.source != .threads, options.browserCookie == .safari {
                     safariCookieNotice
                 }
 
                 if !manager.isYtdlpReady {
-                    Label("找不到 yt-dlp，請先至設定頁面配置路徑或安裝。", systemImage: "exclamationmark.triangle.fill")
+                    Label(L10n.string("createTask.ytdlpMissing"), systemImage: "exclamationmark.triangle.fill")
                         .foregroundColor(.red)
                         .font(.caption)
                 }
 
                 HStack {
                     Spacer()
-                    Button("解析影片") {
+                    Button(L10n.string("createTask.parse")) {
                         parseVideo()
                     }
                     .buttonStyle(.borderedProminent)
@@ -543,8 +555,8 @@ struct MainView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(info.title ?? "未知標題").font(.headline).lineLimit(2)
-                            Text(info.uploader ?? "頻道").font(.subheadline).foregroundColor(.secondary)
+                            Text(info.title ?? L10n.string("createTask.unknownTitle")).font(.headline).lineLimit(2)
+                            Text(info.uploader ?? L10n.string("createTask.channel")).font(.subheadline).foregroundColor(.secondary)
                             Text(info.durationString ?? "").font(.caption).foregroundColor(.secondary)
                         }
                         Spacer()
@@ -558,63 +570,63 @@ struct MainView: View {
                    let resolution = threadsResolution,
                    resolution.hasImages,
                    resolution.hasVideo {
-                    Picker("下載內容", selection: $threadsMediaKind) {
-                        Text("影片").tag(ThreadsMediaKind.video)
-                        Text("圖片 (\(resolution.images.count) 張)").tag(ThreadsMediaKind.images)
+                    Picker(L10n.string("threads.mediaKind"), selection: $threadsMediaKind) {
+                        Text(L10n.string("threads.mediaKind.video")).tag(ThreadsMediaKind.video)
+                        Text(L10n.string("threads.mediaKind.imagesWithCount", ["count": .int(resolution.images.count)])).tag(ThreadsMediaKind.images)
                     }
                     .pickerStyle(.segmented)
                 }
 
                 Form {
                     if threadsImageModeActive {
-                        Picker("圖片格式", selection: $options.threadsImageFormat) {
+                        Picker(L10n.string("threads.imageFormat"), selection: $options.threadsImageFormat) {
                             ForEach(ThreadsImageFormat.allCases) { format in
-                                Text(format.rawValue).tag(format)
+                                Text(L10n.string(format.localizationKey)).tag(format)
                             }
                         }
-                        Picker("圖片尺寸", selection: $options.threadsImageMaxDimension) {
+                        Picker(L10n.string("threads.imageSize"), selection: $options.threadsImageMaxDimension) {
                             ForEach(ThreadsImageMaxDimension.allCases) { dimension in
-                                Text(dimension.label).tag(dimension)
+                                Text(dimension == .original ? L10n.string(dimension.localizationKey) : L10n.string(dimension.localizationKey, ["pixels": .int(dimension.rawValue)])).tag(dimension)
                             }
                         }
-                        Picker("圖片畫質", selection: $options.threadsImageQuality) {
+                        Picker(L10n.string("threads.imageQuality"), selection: $options.threadsImageQuality) {
                             ForEach(ThreadsImageQuality.allCases) { quality in
-                                Text(quality.rawValue).tag(quality)
+                                Text(L10n.string(quality.localizationKey)).tag(quality)
                             }
                         }
                     } else {
-                        Picker("模式", selection: $options.isAudioOnly) {
-                            Text("下載影片").tag(false)
-                            Text("僅下載音訊").tag(true)
+                        Picker(L10n.string("createTask.mode"), selection: $options.isAudioOnly) {
+                            Text(L10n.string("createTask.mode.video")).tag(false)
+                            Text(L10n.string("createTask.mode.audioOnly")).tag(true)
                         }.pickerStyle(.segmented)
 
                         if options.isAudioOnly {
-                            Picker("音訊格式", selection: $options.audioFormat) { ForEach(aFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                            Picker(L10n.string("createTask.audioFormat"), selection: $options.audioFormat) { ForEach(aFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
                         } else if options.source == .threads {
                             VStack(alignment: .leading, spacing: 4) {
-                                Picker("格式", selection: $options.videoFormat) { ForEach(threadsVFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
-                                Text("Threads 貼文僅提供單一影片畫質，將下載原始 MP4；可保留 MP4 或轉封裝為 MKV（原始 H.264/AAC 不支援封裝成 WebM）。")
+                                Picker(L10n.string("createTask.format"), selection: $options.videoFormat) { ForEach(threadsVFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                                Text(L10n.string("threads.videoFormatNote"))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
                         } else {
                             HStack {
-                                Picker("最高畫質", selection: $options.videoQuality) {
+                                Picker(L10n.string("createTask.maxQuality"), selection: $options.videoQuality) {
                                     Text("4K").tag("2160")
                                     Text("1440p").tag("1440")
                                     Text("1080p").tag("1080")
                                     Text("720p").tag("720")
                                     Text("480p").tag("480")
                                 }
-                                Picker("格式", selection: $options.videoFormat) { ForEach(vFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
+                                Picker(L10n.string("createTask.format"), selection: $options.videoFormat) { ForEach(vFormats, id: \.self) { Text($0.uppercased()).tag($0) } }
                             }
                         }
 
                         if options.source != .threads {
-                            Toggle("這是一個播放清單，下載全部", isOn: $options.downloadPlaylist)
-                            Picker("瀏覽器 Cookie (下載會員專屬影片)", selection: $options.browserCookie) {
-                                ForEach(cookies, id: \.self) { cookie in
-                                    Text(cookie).tag(cookie)
+                            Toggle(L10n.string("createTask.playlist"), isOn: $options.downloadPlaylist)
+                            Picker(L10n.string("createTask.browserCookie"), selection: $options.browserCookie) {
+                                ForEach(CookieSource.allCases) { cookie in
+                                    Text(L10n.string(cookie.localizationKey)).tag(cookie)
                                 }
                             }
                         }
@@ -625,19 +637,19 @@ struct MainView: View {
                     threadsImageSelectionControls(resolution)
                 }
 
-                if options.source != .threads, options.browserCookie == "Safari" {
+                if options.source != .threads, options.browserCookie == .safari {
                     safariCookieNotice
                 }
 
-                if options.browserCookie == "匯入 cookies.txt" && options.source != .threads {
+                if options.browserCookie == .importFile && options.source != .threads {
                     HStack {
-                        Text(options.cookiesFilePath.isEmpty ? "尚未選擇 cookies.txt" : options.cookiesFilePath)
+                        Text(options.cookiesFilePath.isEmpty ? L10n.string("createTask.cookiesFileNotSelected") : options.cookiesFilePath)
                             .font(.caption)
                             .lineLimit(1)
 
                         Spacer()
 
-                        Button("選擇檔案") {
+                        Button(L10n.string("common.chooseFile")) {
                             let panel = NSOpenPanel()
                             panel.allowedContentTypes = [.text]
 
@@ -650,7 +662,7 @@ struct MainView: View {
                 }
 
                 HStack {
-                    Button("返回修改 URL") {
+                    Button(L10n.string("createTask.backToURL")) {
                         threadsResolution = nil
                         selectedThreadsImageIndices = []
                         threadsImageSelectionMode = .all
@@ -659,13 +671,13 @@ struct MainView: View {
                         withAnimation { phase = .input }
                     }
                     Spacer()
-                    Button("開始下載") {
+                    Button(L10n.string("createTask.startDownload")) {
                         if options.source == .threads, let resolution = threadsResolution {
                             if isThreadsImageMode(resolution) {
                                 let indices = selectedImageIndices(for: resolution)
                                 guard !indices.isEmpty else {
-                                    errorTitle = "尚未選取圖片"
-                                    errorMessage = "請至少勾選一張要下載的圖片。"
+                                    errorTitle = L10n.string("threads.noImagesSelected.title")
+                                    errorMessage = L10n.string("threads.noImagesSelected.message")
                                     showingErrorAlert = true
                                     return
                                 }
@@ -740,9 +752,9 @@ struct MainView: View {
         private func threadsImageSelectionControls(_ resolution: ThreadsResolution) -> some View {
             if resolution.images.count > 1 {
                 VStack(alignment: .leading, spacing: 8) {
-                    Picker("下載圖片", selection: $threadsImageSelectionMode) {
-                        Text("全部圖片 (\(resolution.images.count) 張)").tag(ThreadsImageSelectionMode.all)
-                        Text("自訂選取").tag(ThreadsImageSelectionMode.custom)
+                    Picker(L10n.string("threads.downloadImages"), selection: $threadsImageSelectionMode) {
+                        Text(L10n.string("threads.imageSelection.allWithCount", ["count": .int(resolution.images.count)])).tag(ThreadsImageSelectionMode.all)
+                        Text(L10n.string("threads.imageSelection.custom")).tag(ThreadsImageSelectionMode.custom)
                     }
                     .pickerStyle(.segmented)
 
@@ -754,14 +766,14 @@ struct MainView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "photo")
                         .foregroundColor(.secondary)
-                    Text("圖片：第 1 張" + (image.dimensionText.map { "・\($0)" } ?? ""))
+                    Text(L10n.string("threads.singleImage") + (image.dimensionText.map { "・\($0)" } ?? ""))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Text("「原始格式／原始尺寸／原始畫質」會直接下載原始圖片；其他組合會透過 macOS sips 轉換或縮放。貼文有多張圖片時，檔名會自動加上 _01、_02 等編號。")
+            Text(L10n.string("threads.imageOptionsNote"))
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -773,15 +785,15 @@ struct MainView: View {
             let selectedCount = selectedThreadsImageIndices.intersection(allIndices).count
             return VStack(spacing: 6) {
                 HStack {
-                    Text("勾選要下載的圖片（已選 \(selectedCount)/\(images.count) 張）")
+                    Text(L10n.string("threads.imageSelection.prompt", ["selected": .int(selectedCount), "total": .int(images.count)]))
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer()
-                    Button("全選") {
+                    Button(L10n.string("common.selectAll")) {
                         selectedThreadsImageIndices = selectedThreadsImageIndices.union(allIndices)
                     }
                     .controlSize(.small)
-                    Button("全不選") {
+                    Button(L10n.string("common.selectNone")) {
                         selectedThreadsImageIndices = selectedThreadsImageIndices.subtracting(allIndices)
                     }
                     .controlSize(.small)
@@ -806,7 +818,7 @@ struct MainView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 5))
 
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text("第 \(image.index) 張").font(.callout)
+                                    Text(L10n.string("threads.imageIndex", ["index": .int(image.index)])).font(.callout)
                                     if let dimensions = image.dimensionText {
                                         Text(dimensions)
                                             .font(.caption)
@@ -917,7 +929,7 @@ struct MainView: View {
                         }
                     } catch {
                         await MainActor.run {
-                            self.errorTitle = "解析失敗"
+                            self.errorTitle = L10n.string("createTask.parseFailed")
                             self.errorMessage = error.localizedDescription
                             self.showingErrorAlert = true
                             self.isParsing = false
@@ -947,7 +959,7 @@ struct MainView: View {
                     }
                 } catch {
                     await MainActor.run {
-                        self.errorTitle = "解析失敗"
+                        self.errorTitle = L10n.string("createTask.parseFailed")
                         self.errorMessage = error.localizedDescription
                         self.showingErrorAlert = true
                         self.isParsing = false
@@ -959,41 +971,175 @@ struct MainView: View {
 
     struct SettingsView: View {
         @EnvironmentObject var manager: DownloadManager
+        @EnvironmentObject var localization: LocalizationManager
         @ObservedObject private var toolManager = ToolManager.shared
+        @State private var pendingImport: PendingLanguageImport?
+        @State private var languageAlert: String?
+
+        struct PendingLanguageImport: Identifiable {
+            let id = UUID()
+            let report: LanguagePackValidationReport
+            let data: Data
+        }
 
         var body: some View {
             Form {
+                Section(L10n.string("settings.language.section")) {
+                    Picker(L10n.string("settings.language.picker"), selection: Binding(
+                        get: { localization.selectedID },
+                        set: { localization.select($0) }
+                    )) {
+                        Text(L10n.string("settings.language.system")).tag("system")
+                        ForEach(localization.packs) { pack in
+                            Text(pack.isBuiltIn
+                                 ? "\(pack.name)（\(L10n.string("settings.language.builtIn"))）"
+                                 : "\(pack.name)（\(pack.author) \(pack.version)）")
+                                .tag(pack.id)
+                        }
+                    }
+                    if let warning = localization.loadWarning {
+                        Text(warning)
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(L10n.string("settings.language.restartNote"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+
+                    HStack {
+                        Button(L10n.string("settings.language.import")) { importLanguagePack() }
+                        Button(L10n.string("settings.language.exportTemplate")) { exportTemplate() }
+                    }
+
+                    ForEach(localization.externalPacks) { pack in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(pack.name)（\(pack.author) \(pack.version)）")
+                                let coverage = localization.coverage(for: pack)
+                                Text(L10n.string("settings.language.coverage", ["percent": .string(String(format: "%.0f%%", coverage * 100))]))
+                                    .font(.caption)
+                                    .foregroundColor(coverage < 0.8 ? .orange : .secondary)
+                            }
+                            Spacer()
+                            Button(L10n.string("settings.language.export")) { exportPack(pack) }
+                                .controlSize(.small)
+                            Button(L10n.string("settings.language.remove"), role: .destructive) {
+                                do { try localization.removeExternalPack(id: pack.id) }
+                                catch { languageAlert = error.localizedDescription }
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
                 Section {
                     VStack(alignment: .leading) {
-                        Text("核心引擎路徑").font(.headline)
-                        Text("應用程式需要這兩個核心元件才能運作。").font(.caption).foregroundColor(.secondary)
+                        Text(L10n.string("settings.tools.title")).font(.headline)
+                        Text(L10n.string("settings.tools.note")).font(.caption).foregroundColor(.secondary)
                     }.padding(.bottom, 5)
 
                     toolPathRow(name: "yt-dlp", path: $manager.ytdlpPath, status: toolManager.status[.ytdlp], isReady: manager.isYtdlpReady, type: .ytdlp)
 
                     toolPathRow(name: "FFmpeg", path: $manager.ffmpegPath, status: toolManager.status[.ffmpeg], isReady: manager.isFFmpegReady, type: .ffmpeg)
 
-                    Button("重新檢查依賴狀態") { manager.checkDependencies() }
+                    Button(L10n.string("settings.tools.recheck")) { manager.checkDependencies() }
                         .padding(.top, 5)
                 }
 
-                Section("檔案儲存") {
+                Section(L10n.string("settings.storage.section")) {
                     HStack {
-                        TextField("預設下載目錄", text: $manager.downloadPath).textFieldStyle(.roundedBorder)
-                        Button("選擇...") { selectFolder() }
+                        TextField(L10n.string("settings.storage.downloadFolder"), text: $manager.downloadPath).textFieldStyle(.roundedBorder)
+                        Button(L10n.string("common.choose")) { selectFolder() }
                     }
                 }
 
-                Section("通知") {
-                    Toggle("下載完成時顯示系統通知", isOn: $manager.notifyOnDownloadComplete)
-                    Text("下載完成後會跳出系統通知並播放提示音；點擊通知可切換回 MediaFetch。若收不到通知，請在「系統設定 › 通知」中允許 MediaFetch。")
+                Section(L10n.string("settings.notifications.section")) {
+                    Toggle(L10n.string("settings.notifications.toggle"), isOn: $manager.notifyOnDownloadComplete)
+                    Text(L10n.string("settings.notifications.note"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(30)
-            .navigationTitle("偏好設定")
+            .navigationTitle(L10n.string("settings.title"))
+            .alert(L10n.string("settings.language.importTitle"), isPresented: Binding(
+                get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }
+            ), presenting: pendingImport) { pending in
+                Button(L10n.string("settings.language.importAndUse")) {
+                    installImported(pending, useNow: true)
+                }
+                Button(L10n.string("common.cancel"), role: .cancel) { }
+            } message: { pending in
+                Text(importSummary(for: pending))
+            }
+            .alert(L10n.string("settings.language.section"), isPresented: Binding(
+                get: { languageAlert != nil }, set: { if !$0 { languageAlert = nil } }
+            )) {
+                Button(L10n.string("common.ok"), role: .cancel) { }
+            } message: {
+                Text(languageAlert ?? "")
+            }
+        }
+
+
+        private func importSummary(for pending: PendingLanguageImport) -> String {
+            let pack = pending.report.pack
+            let coverage = Int((pending.report.coverage * 100).rounded())
+            var message = L10n.string("settings.language.importSummary", [
+                "name": .string(pack?.name ?? ""), "author": .string(pack?.author ?? ""),
+                "version": .string(pack?.version ?? ""), "percent": .string("\(coverage)%")
+            ])
+            if pending.report.coverage < 0.8 {
+                message += "\n" + L10n.string("languagePack.warning.lowCoverage")
+            }
+            if !pending.report.warnings.isEmpty {
+                message += "\n\n" + pending.report.warnings.joined(separator: "\n")
+            }
+            return message
+        }
+
+        private func importLanguagePack() {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            let report = localization.validateImport(at: url)
+            guard report.isAcceptable, report.pack != nil, let data = try? Data(contentsOf: url) else {
+                languageAlert = report.errors.joined(separator: "\n")
+                return
+            }
+            pendingImport = PendingLanguageImport(report: report, data: data)
+        }
+
+        private func installImported(_ pending: PendingLanguageImport, useNow: Bool) {
+            guard let pack = pending.report.pack else { return }
+            do {
+                try localization.install(pack, sourceData: pending.data)
+                if useNow { localization.select(pack.id) }
+            } catch {
+                languageAlert = error.localizedDescription
+            }
+        }
+
+        private func exportPack(_ pack: LanguagePack) {
+            guard let data = localization.exportData(for: pack) else { return }
+            saveJSON(data, suggestedName: "\(pack.id).json")
+        }
+
+        private func exportTemplate() {
+            guard let data = localization.templateData() else { return }
+            saveJSON(data, suggestedName: "ja.json")
+        }
+
+        private func saveJSON(_ data: Data, suggestedName: String) {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = suggestedName
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            do { try data.write(to: url, options: [.atomic]) }
+            catch { languageAlert = error.localizedDescription }
         }
 
         private func toolPathRow(name: String, path: Binding<String>, status: ToolStatus?, isReady: Bool, type: ToolType) -> some View {
@@ -1012,40 +1158,40 @@ struct MainView: View {
                     if let status = status {
                         switch status {
                         case .ready(let version):
-                            Text("目前版本: \(version)").font(.caption).foregroundColor(.secondary)
+                            Text(L10n.string("settings.tools.currentVersion", ["version": .string(version)])).font(.caption).foregroundColor(.secondary)
                         case .updateAvailable(let current, let latest):
                             HStack {
-                                Text("版本: \(current)").font(.caption).foregroundColor(.secondary)
+                                Text(L10n.string("settings.tools.version", ["version": .string(current)])).font(.caption).foregroundColor(.secondary)
                                 Text("→").font(.caption).foregroundColor(.blue)
-                                Text("最新: \(latest)").font(.caption).fontWeight(.bold).foregroundColor(.blue)
+                                Text(L10n.string("settings.tools.latestVersion", ["version": .string(latest)])).font(.caption).fontWeight(.bold).foregroundColor(.blue)
                             }
                         case .updating(let progress):
                             ProgressView(value: progress, total: 1.0)
                                 .progressViewStyle(.linear)
                                 .frame(width: 100)
-                            Text("更新中...").font(.caption).foregroundColor(.blue)
+                            Text(L10n.string("settings.tools.updating")).font(.caption).foregroundColor(.blue)
                         case .error(let msg):
-                            Text("錯誤: \(msg)").font(.caption).foregroundColor(.red)
+                            Text(L10n.string("common.errorWithMessage", ["message": .string(msg)])).font(.caption).foregroundColor(.red)
                         case .updateCheckFailed(let current, let message):
                             HStack {
-                                Text("目前版本: \(current)").font(.caption).foregroundColor(.secondary)
+                                Text(L10n.string("settings.tools.currentVersion", ["version": .string(current)])).font(.caption).foregroundColor(.secondary)
                                 Text(message).font(.caption).foregroundColor(.orange)
                             }
                         case .missing:
-                            Text("尚未安裝").font(.caption).foregroundColor(.secondary)
+                            Text(L10n.string("settings.tools.notInstalled")).font(.caption).foregroundColor(.secondary)
                         }
                     }
 
                     Spacer()
 
-                    Button("檢查更新") {
+                    Button(L10n.string("settings.tools.checkUpdate")) {
                         manager.checkToolUpdate(type)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(isUpdating)
 
-                    Button("安裝/修復") {
+                    Button(L10n.string("settings.tools.installRepair")) {
                         manager.performToolUpdate(type)
                     }
                     .buttonStyle(.bordered)
@@ -1070,7 +1216,7 @@ struct MainView: View {
         @State private var selectedFile: URL?
         @State private var isDragging = false
         @State private var outputFormat = "mp3"
-        @State private var status = "尚未選擇檔案"
+        @State private var status = ""
 
         @EnvironmentObject var manager: DownloadManager
 
@@ -1085,7 +1231,7 @@ struct MainView: View {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 50))
 
-                Text("檔案轉檔")
+                Text(L10n.string("converter.title"))
                     .font(.title)
 
                 ZStack {
@@ -1103,10 +1249,10 @@ struct MainView: View {
                         Image(systemName: "arrow.down.doc")
                             .font(.system(size: 30))
 
-                        Text(selectedFile?.lastPathComponent ?? "將檔案拖到這裡")
+                        Text(selectedFile?.lastPathComponent ?? L10n.string("converter.dropHint"))
                             .foregroundColor(.secondary)
 
-                        Text("或點擊下方按鈕選擇檔案")
+                        Text(L10n.string("converter.orChoose"))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -1125,31 +1271,31 @@ struct MainView: View {
 
                         DispatchQueue.main.async {
                             selectedFile = url
-                            status = "已選擇：\(url.lastPathComponent)"
+                            status = L10n.string("converter.selectedFile", ["name": .string(url.lastPathComponent)])
                         }
                     }
 
                     return true
                 }
 
-                Button("選擇檔案") {
+                Button(L10n.string("common.chooseFile")) {
                     let panel = NSOpenPanel()
                     panel.canChooseFiles = true
                     panel.canChooseDirectories = false
                     if panel.runModal() == .OK {
                         selectedFile = panel.url
-                        status = "已選擇：\(panel.url?.lastPathComponent ?? "")"
+                        status = L10n.string("converter.selectedFile", ["name": .string(panel.url?.lastPathComponent ?? "")])
                     }
                 }
 
-                Picker("輸出格式", selection: $outputFormat) {
+                Picker(L10n.string("converter.outputFormat"), selection: $outputFormat) {
                     ForEach(formats, id: \.self) { format in
                         Text(format.uppercased()).tag(format)
                     }
                 }
                 .frame(width: 250)
 
-                Button("開始轉檔") {
+                Button(L10n.string("converter.start")) {
                     startConversion()
                 }
                 .disabled(isProcessing || selectedFile == nil)
@@ -1162,7 +1308,7 @@ struct MainView: View {
                             .progressViewStyle(.linear)
 
                         HStack {
-                            Text("轉檔中")
+                            Text(L10n.string("converter.converting"))
                                 .font(.caption)
                                 .foregroundColor(.secondary)
 
@@ -1175,23 +1321,23 @@ struct MainView: View {
                     .frame(width: 300)
                 }
 
-                Text(status)
+                Text(status.isEmpty ? L10n.string("converter.noFileSelected") : status)
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("轉檔工具")
+            .navigationTitle(L10n.string("sidebar.converter"))
         }
 
         private func startConversion() {
             guard let file = selectedFile else {
-                status = "錯誤：請先選擇檔案"
+                status = L10n.string("converter.error.noFile")
                 return
             }
 
             isProcessing = true
             progress = 0
-            status = "準備轉檔..."
+            status = L10n.string("converter.preparing")
             logs = ""
 
             Task {
@@ -1206,7 +1352,7 @@ struct MainView: View {
                         progressHandler: { value in
                             Task { @MainActor in
                                 progress = value
-                                status = "轉檔中 \(String(format: "%.1f", value))%"
+                                status = L10n.string("converter.convertingPercent", ["percent": .string(String(format: "%.1f", value))])
                             }
                         },
 
@@ -1220,14 +1366,14 @@ struct MainView: View {
                     await MainActor.run {
                         progress = 100
                         isProcessing = false
-                        status = "成功：\(output.lastPathComponent)"
+                        status = L10n.string("converter.success", ["name": .string(output.lastPathComponent)])
                     }
 
                 } catch {
 
                     await MainActor.run {
                         isProcessing = false
-                        status = "失敗：\(error.localizedDescription)"
+                        status = L10n.string("converter.failure", ["message": .string(error.localizedDescription)])
                     }
                 }
             }

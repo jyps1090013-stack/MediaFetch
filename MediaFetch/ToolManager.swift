@@ -56,12 +56,12 @@ nonisolated enum ToolError: LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .networkError(let msg): return "網路錯誤: \(msg)"
-        case .invalidFormat(let msg): return "檔案格式不符: \(msg)"
-        case .verificationFailed(let msg): return "驗證失敗: \(msg)"
-        case .replacementFailed(let msg): return "替換失敗: \(msg)"
-        case .versionFetchFailed(let msg): return "版本查詢失敗: \(msg)"
-        case .unzipFailed(let msg): return "解壓縮失敗: \(msg)"
+        case .networkError(let msg): return L10n.string("tools.error.network", ["message": .string(msg)])
+        case .invalidFormat(let msg): return L10n.string("tools.error.invalidFormat", ["message": .string(msg)])
+        case .verificationFailed(let msg): return L10n.string("tools.error.verification", ["message": .string(msg)])
+        case .replacementFailed(let msg): return L10n.string("tools.error.replacement", ["message": .string(msg)])
+        case .versionFetchFailed(let msg): return L10n.string("tools.error.versionFetch", ["message": .string(msg)])
+        case .unzipFailed(let msg): return L10n.string("tools.error.unzip", ["message": .string(msg)])
         }
     }
 }
@@ -220,7 +220,7 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
         } catch {
             // Version fetch failed and there is no cached latest version to fall back on.
             // Never pretend the tool is fully up to date in this case.
-            let message = "無法檢查更新：\(shortFailureReason(for: error))"
+            let message = L10n.string("tools.updateCheckFailed", ["reason": .string(shortFailureReason(for: error))])
             publish(.updateCheckFailed(current: currentVerStr, message: message), for: type, onUpdate: onUpdate)
         }
     }
@@ -242,13 +242,13 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
         if let urlError = error as? URLError {
             switch urlError.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
-                return "網路連線中斷"
+                return L10n.string("tools.network.lostConnection")
             case .timedOut:
-                return "連線逾時"
+                return L10n.string("tools.network.timeout")
             case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-                return "無法連線至伺服器"
+                return L10n.string("tools.network.cannotConnect")
             default:
-                return "網路錯誤（\(urlError.code.rawValue)）"
+                return L10n.string("tools.network.errorCode", ["code": .int(urlError.code.rawValue)])
             }
         }
         return error.localizedDescription
@@ -309,7 +309,7 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 if let foundBinary = findBinary(name: type.rawValue, in: tempDir) {
                     executableURL = foundBinary
                 } else {
-                    throw ToolError.unzipFailed("解壓縮後找不到執行檔 \(type.rawValue)")
+                    throw ToolError.unzipFailed(L10n.string("tools.error.executableMissing", ["name": .string(type.rawValue)]))
                 }
             } catch {
                 throw ToolError.unzipFailed(error.localizedDescription)
@@ -322,7 +322,7 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
         // 4. Execution Verification
         guard let version = await verifyTool(type: type, path: executableURL.path) else {
-            throw ToolError.verificationFailed("下載的工具無法正常執行 --version 指令")
+            throw ToolError.verificationFailed(L10n.string("tools.error.versionCommandFailed"))
         }
 
         // 5. Atomic Replacement
@@ -352,34 +352,34 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
             request.timeoutInterval = 30
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw ToolError.networkError("無法取得校驗碼清單（伺服器沒有回應）")
+                throw ToolError.networkError(L10n.string("tools.error.checksumListNoResponse"))
             }
             guard http.statusCode == 200 else {
-                throw ToolError.networkError("無法取得校驗碼清單（HTTP \(http.statusCode)）")
+                throw ToolError.networkError(L10n.string("tools.error.checksumListHTTP", ["code": .int(http.statusCode)]))
             }
             guard let text = String(data: data, encoding: .utf8) else {
-                throw ToolError.networkError("校驗碼清單格式無法解析")
+                throw ToolError.networkError(L10n.string("tools.error.checksumListUnparsable"))
             }
             checksumText = text
         } catch let error as ToolError {
             throw error
         } catch {
-            throw ToolError.networkError("無法取得校驗碼清單：\(shortFailureReason(for: error))")
+            throw ToolError.networkError(L10n.string("tools.error.checksumListFailed", ["reason": .string(shortFailureReason(for: error))]))
         }
 
         guard let expected = Self.checksum(in: checksumText, forAsset: expectedAssetName) else {
-            throw ToolError.verificationFailed("校驗碼清單中找不到 \(expectedAssetName) 的雜湊值")
+            throw ToolError.verificationFailed(L10n.string("tools.error.checksumMissing", ["name": .string(expectedAssetName)]))
         }
 
         let actual: String
         do {
             actual = try Self.sha256Hex(of: fileURL)
         } catch {
-            throw ToolError.verificationFailed("無法計算下載檔案的 SHA-256：\(error.localizedDescription)")
+            throw ToolError.verificationFailed(L10n.string("tools.error.sha256Failed", ["detail": .string(error.localizedDescription)]))
         }
 
         guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
-            throw ToolError.verificationFailed("SHA-256 校驗不符（預期 \(expected)，實際 \(actual)）")
+            throw ToolError.verificationFailed(L10n.string("tools.error.sha256Mismatch", ["expected": .string(expected), "actual": .string(actual)]))
         }
     }
 
@@ -426,7 +426,7 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
         try process.run()
         process.waitUntilExit()
         if process.terminationStatus != 0 {
-            throw NSError(domain: "ToolManager", code: -6, userInfo: [NSLocalizedDescriptionKey: "unzip 失敗"])
+            throw NSError(domain: "ToolManager", code: -6, userInfo: [NSLocalizedDescriptionKey: L10n.string("tools.error.unzipFailed")])
         }
     }
 
@@ -468,35 +468,35 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw ToolError.versionFetchFailed("GitHub API 回應錯誤")
+            throw ToolError.versionFetchFailed(L10n.string("tools.error.githubAPI"))
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String else {
-            throw ToolError.versionFetchFailed("GitHub API 回應格式不符")
+            throw ToolError.versionFetchFailed(L10n.string("tools.error.githubAPIFormat"))
         }
         guard let version = normalizedVersion(tag) else {
-            throw ToolError.versionFetchFailed("GitHub 版本標籤格式不符（\(tag)）")
+            throw ToolError.versionFetchFailed(L10n.string("tools.error.githubTagFormat", ["tag": .string(tag)]))
         }
         return version
     }
 
     private func fetchLatestFFmpegVersion() async throws -> String {
         // Primary: evermeet.cx serves a JSON document like {"name":"ffmpeg","version":"9.1",...}.
-        var jsonReason = "未知錯誤"
+        var jsonReason = L10n.string("common.unknownError")
         do {
             var request = URLRequest(url: URL(string: "https://evermeet.cx/ffmpeg/info/ffmpeg/release")!)
             request.timeoutInterval = 20
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                throw ToolError.versionFetchFailed("evermeet.cx 回應錯誤")
+                throw ToolError.versionFetchFailed(L10n.string("tools.error.evermeetResponse"))
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let raw = json["version"] as? String else {
-                throw ToolError.versionFetchFailed("evermeet.cx JSON 缺少 version 欄位")
+                throw ToolError.versionFetchFailed(L10n.string("tools.error.evermeetMissingVersion"))
             }
             guard let version = normalizedVersion(raw) else {
-                throw ToolError.versionFetchFailed("evermeet.cx 版本格式不符（\(raw)）")
+                throw ToolError.versionFetchFailed(L10n.string("tools.error.evermeetVersionFormat", ["version": .string(raw)]))
             }
             return version
         } catch {
@@ -509,11 +509,11 @@ class ToolManager: NSObject, ObservableObject, URLSessionDownloadDelegate {
             request.timeoutInterval = 20
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                throw ToolError.versionFetchFailed("evermeet.cx 網頁回應錯誤")
+                throw ToolError.versionFetchFailed(L10n.string("tools.error.evermeetPageResponse"))
             }
             let html = String(decoding: data, as: UTF8.self)
             guard let version = firstFFmpegVersion(inHTML: html) else {
-                throw ToolError.versionFetchFailed("evermeet.cx 網頁中找不到版本資訊")
+                throw ToolError.versionFetchFailed(L10n.string("tools.error.evermeetVersionNotFound"))
             }
             return version
         } catch {

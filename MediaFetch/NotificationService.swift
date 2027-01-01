@@ -22,7 +22,7 @@ nonisolated enum DownloadNotificationBuilder {
     static func completed(
         title: String?,
         uploader: String?,
-        mediaSummary: String?,
+        imageCount: Int?,
         urlString: String
     ) -> DownloadNotificationContent {
         let trimmedTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,15 +30,15 @@ nonisolated enum DownloadNotificationBuilder {
         let subtitle = String(name.prefix(90))
 
         let body: String
-        if let mediaSummary, mediaSummary.contains("張圖片") {
-            body = "\(mediaSummary)已下載完成"
+        if let imageCount {
+            body = L10n.string("notifications.completedImages", ["count": .int(imageCount)])
         } else if let uploader = uploader?.trimmingCharacters(in: .whitespacesAndNewlines), !uploader.isEmpty {
-            body = "\(uploader) 的內容已下載完成"
+            body = L10n.string("notifications.completedFromUploader", ["uploader": .string(uploader)])
         } else {
-            body = "檔案已下載完成"
+            body = L10n.string("notifications.completedFile")
         }
 
-        return DownloadNotificationContent(title: "下載完成", subtitle: subtitle, body: body)
+        return DownloadNotificationContent(title: L10n.string("notifications.completedTitle"), subtitle: subtitle, body: body)
     }
 
     private static func fallbackName(for urlString: String) -> String {
@@ -80,7 +80,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let content = DownloadNotificationBuilder.completed(
             title: task.info?.title,
             uploader: task.info?.uploader,
-            mediaSummary: task.info?.durationString,
+            imageCount: task.imageCount,
             urlString: task.url
         )
 

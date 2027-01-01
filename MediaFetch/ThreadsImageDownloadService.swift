@@ -21,19 +21,19 @@ nonisolated enum ThreadsImageDownloadError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .noImagesSelected:
-            return "尚未選取要下載的圖片。"
+            return L10n.string("threads.error.noImagesSelected")
         case .imageUnavailable(let index):
-            return "找不到第 \(index) 張圖片，貼文可能已更新，請重新解析後再試。"
+            return L10n.string("threads.error.imageNotFound", ["index": .int(index)])
         case .downloadFailed(let code):
-            return "圖片下載失敗（HTTP \(code)）。簽章網址可能已過期，請重新解析後再試。"
+            return L10n.string("threads.error.imageHTTP", ["code": .int(code)])
         case .emptyImageData(let index):
-            return "第 \(index) 張圖片下載結果為空。"
+            return L10n.string("threads.error.imageEmpty", ["index": .int(index)])
         case .network(let detail):
-            return "圖片下載網路錯誤：\(detail)"
+            return L10n.string("threads.error.imageNetwork", ["detail": .string(detail)])
         case .conversionFailed(let detail):
-            return "圖片轉換失敗：\(detail)"
+            return L10n.string("threads.error.imageConversion", ["detail": .string(detail)])
         case .saveFailed(let detail):
-            return "無法儲存圖片：\(detail)"
+            return L10n.string("threads.error.imageSave", ["detail": .string(detail)])
         }
     }
 }
@@ -74,7 +74,7 @@ nonisolated enum ThreadsImageDownloadService {
         let totalImagesInPost = resolution.images.count
         let fileBase = sanitizedFileBase(resolution.info.title ?? "", shortcode: resolution.info.id ?? "")
         let indexList = selected.map { String($0.index) }.joined(separator: ", ")
-        let optionSummary = "格式：\(format.rawValue)・尺寸：\(maxDimension.label)・畫質：\(quality.rawValue)"
+        let dimensionText = maxDimension == .original ? L10n.string(maxDimension.localizationKey) : L10n.string(maxDimension.localizationKey, ["pixels": .int(maxDimension.rawValue)]); let optionSummary = L10n.string("log.threadsImageOptions", ["format": .string(L10n.string(format.localizationKey)), "size": .string(dimensionText), "quality": .string(L10n.string(quality.localizationKey))])
 
         do {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -87,7 +87,7 @@ nonisolated enum ThreadsImageDownloadService {
             task.progress = 0
             task.speed = "-- MB/s"
             task.eta = "--:--"
-            task.log = "=== 開始下載 Threads 圖片 ===\n貼文網址： \(resolution.postURL.absoluteString)\n圖片：共 \(total) 張（原貼文第 \(indexList) 張）\n\(optionSummary)\n\n"
+            task.log = L10n.string("log.threadsImagesStart", ["url": .string(resolution.postURL.absoluteString), "total": .int(total), "indices": .string(indexList), "options": .string(optionSummary)]) + "\n\n"
         }
 
         let startedAt = Date()
@@ -97,7 +97,7 @@ nonisolated enum ThreadsImageDownloadService {
             try Task.checkCancellation()
             await MainActor.run {
                 guard task.state != .cancelled else { return }
-                task.appendLog("正在下載第 \(offset + 1)/\(total) 張（原貼文第 \(image.index) 張）...\n")
+                task.appendLog(L10n.string("log.threadsImageDownloading", ["current": .int(offset + 1), "total": .int(total), "index": .int(image.index)]) + "\n")
             }
 
             let data: Data
@@ -129,7 +129,7 @@ nonisolated enum ThreadsImageDownloadService {
                 await MainActor.run {
                     guard task.state != .cancelled else { return }
                     task.state = .processing
-                    task.appendLog("正在轉換第 \(image.index) 張（\(format.rawValue)、\(maxDimension.label)）...\n")
+                    task.appendLog(L10n.string("log.threadsImageConverting", ["index": .int(image.index), "format": .string(L10n.string(format.localizationKey)), "size": .string(maxDimension == .original ? L10n.string(maxDimension.localizationKey) : L10n.string(maxDimension.localizationKey, ["pixels": .int(maxDimension.rawValue)]))]) + "\n")
                 }
                 try Task.checkCancellation()
             }
@@ -171,7 +171,7 @@ nonisolated enum ThreadsImageDownloadService {
                 task.progress = Double(done) / Double(total) * 100.0
                 task.speed = String(format: "%.2f MB/s", speedMB)
                 task.eta = eta
-                task.appendLog("第 \(image.index) 張已儲存：\(savedURL.lastPathComponent)\n")
+                task.appendLog(L10n.string("log.threadsImageSaved", ["index": .int(image.index), "name": .string(savedURL.lastPathComponent)]) + "\n")
             }
         }
 
@@ -179,7 +179,7 @@ nonisolated enum ThreadsImageDownloadService {
             guard task.state != .cancelled else { return }
             task.state = .completed
             task.progress = 100.0
-            task.appendLog("\n=== Threads 圖片下載完成（共 \(total) 張）===")
+            task.appendLog("\n" + L10n.string("log.threadsImagesCompleted", ["total": .int(total)]))
         }
     }
 
@@ -212,7 +212,7 @@ nonisolated enum ThreadsImageDownloadService {
         }
 
         guard let http = response as? HTTPURLResponse else {
-            throw ThreadsImageDownloadError.network("伺服器回應格式不正確")
+            throw ThreadsImageDownloadError.network(L10n.string("threads.error.badServerResponse"))
         }
         guard (200...299).contains(http.statusCode) else {
             throw ThreadsImageDownloadError.downloadFailed(http.statusCode)
@@ -300,11 +300,11 @@ nonisolated enum ThreadsImageDownloadService {
             let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             let raw = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let detail = raw.isEmpty ? "sips 結束碼 \(process.terminationStatus)" : raw
+            let detail = raw.isEmpty ? L10n.string("threads.error.sipsExitCode", ["code": .int(Int(process.terminationStatus))]) : raw
             throw ThreadsImageDownloadError.conversionFailed(detail)
         }
         guard FileManager.default.fileExists(atPath: outputURL.path) else {
-            throw ThreadsImageDownloadError.conversionFailed("sips 沒有產生輸出檔案")
+            throw ThreadsImageDownloadError.conversionFailed(L10n.string("threads.error.sipsNoOutput"))
         }
 
         let finalURL = uniqueFileURL(in: destination, base: finalNameBase, ext: targetExt)
@@ -339,7 +339,7 @@ nonisolated enum ThreadsImageDownloadService {
 
     private static func sanitizedFileBase(_ title: String, shortcode: String) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallback = shortcode.isEmpty ? "Threads 圖片" : "Threads 圖片 \(shortcode)"
+        let fallback = shortcode.isEmpty ? L10n.string("threads.imageFileFallback") : L10n.string("threads.imageFileFallbackWithCode", ["code": .string(shortcode)])
         let source = trimmed.isEmpty ? fallback : trimmed
         let invalid = CharacterSet(charactersIn: "/\\:\0\n\r\t")
         var cleaned = source.components(separatedBy: invalid).joined(separator: " ")
@@ -354,7 +354,7 @@ nonisolated enum ThreadsImageDownloadService {
     }
 
     private static func uniqueFileURL(in directory: URL, base: String, ext: String) -> URL {
-        let safeBase = base.isEmpty ? "Threads 圖片" : base
+        let safeBase = base.isEmpty ? L10n.string("threads.imageFileFallback") : base
         var candidate = directory.appendingPathComponent(safeBase).appendingPathExtension(ext)
         var counter = 2
         while FileManager.default.fileExists(atPath: candidate.path) {

@@ -16,8 +16,8 @@ nonisolated enum SafariCookieAccess: Equatable, Sendable {
     case needsFullDiskAccess
     case noCookieDatabase
 
-    static let fullDiskAccessExplanation = "macOS 會保護 Safari 的 Cookie 資料庫。請到「系統設定 → 隱私權與安全性 → 完全取得磁碟存取權」，開啟 MediaFetch 後再試一次。"
-    static let noCookieDatabaseExplanation = "找不到 Safari 的 Cookie 資料庫。請先在 Safari 開啟允許 Cookie 並登入網站後再試。"
+    static var fullDiskAccessExplanation: String { L10n.string("safariCookie.fullDiskAccessExplanation") }
+    static var noCookieDatabaseExplanation: String { L10n.string("safariCookie.noDatabaseExplanation") }
 
     /// Mirrors the two paths yt-dlp's Safari extractor checks, including the
     /// container path used by modern Safari versions.

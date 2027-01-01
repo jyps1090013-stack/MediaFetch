@@ -6,6 +6,7 @@
 internal import SwiftUI
 
 struct SubscriptionView: View {
+    @EnvironmentObject var localization: LocalizationManager
     @EnvironmentObject var downloadManager: DownloadManager
     @EnvironmentObject var manager: SubscriptionManager
     @State private var showingAdd = false
@@ -16,7 +17,7 @@ struct SubscriptionView: View {
 
             HStack {
 
-                Text("訂閱列表")
+                Text(L10n.string("subscriptions.title"))
                     .font(.headline)
 
                 Spacer()
@@ -24,12 +25,12 @@ struct SubscriptionView: View {
                 Button {
                     showingAdd = true
                 } label: {
-                    Label("新增", systemImage: "plus")
+                    Label(L10n.string("common.add"), systemImage: "plus")
                 }
             }
 
             HStack {
-                Button("更新全部") {
+                Button(L10n.string("subscriptions.updateAll")) {
                     manager.updateAll(
                         downloadManager: downloadManager
                     )
@@ -42,7 +43,7 @@ struct SubscriptionView: View {
                         .controlSize(.small)
                 }
 
-                Text("將檢查所有訂閱並下載新影片")
+                Text(L10n.string("subscriptions.updateAllNote"))
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -59,7 +60,7 @@ struct SubscriptionView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
-                            .help(item.enabled ? "點擊停用此訂閱" : "點擊啟用此訂閱")
+                            .help(item.enabled ? L10n.string("subscriptions.disableHint") : L10n.string("subscriptions.enableHint"))
 
                         VStack(alignment: .leading, spacing: 5) {
 
@@ -72,10 +73,10 @@ struct SubscriptionView: View {
                                 .lineLimit(1)
 
                             HStack(spacing: 4) {
-                                Text("上次更新：\(formattedLastUpdate(item.lastUpdate))")
+                                Text(L10n.string("subscriptions.lastUpdate", ["date": .string(formattedLastUpdate(item.lastUpdate))]))
 
                                 if !item.videos.isEmpty {
-                                    Text("・共 \(item.videos.count) 部影片")
+                                    Text(L10n.string("subscriptions.videoCount", ["count": .int(item.videos.count)]))
                                 }
                             }
                             .font(.caption2)

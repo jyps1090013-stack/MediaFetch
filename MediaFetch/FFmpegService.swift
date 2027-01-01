@@ -160,7 +160,7 @@ nonisolated final class FFmpegService {
                     code: Int(process.terminationStatus),
                     userInfo: [
                         NSLocalizedDescriptionKey:
-                            "轉檔失敗 (Exit Code: \(process.terminationStatus))"
+                            L10n.string("converter.error.failed", ["code": .int(Int(process.terminationStatus))])
                     ]
                 )
             }

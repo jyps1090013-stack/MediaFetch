@@ -1,0 +1,17 @@
+{
+    "extensionDescription": {
+        "message": "將支援的影片頁面送到 MediaFetch，並立即開始解析。"
+    },
+    "actionTitle": {
+        "message": "在 MediaFetch 中開啟"
+    },
+    "unsupportedPage": {
+        "message": "MediaFetch：此頁面不支援"
+    },
+    "opened": {
+        "message": "MediaFetch：已開啟"
+    },
+    "openFailed": {
+        "message": "MediaFetch：無法開啟"
+    }
+}

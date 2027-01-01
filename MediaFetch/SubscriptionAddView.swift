@@ -7,6 +7,7 @@ internal import SwiftUI
 import AppKit
 
 struct SubscriptionAddView: View {
+    @EnvironmentObject var localization: LocalizationManager
 
     @EnvironmentObject var manager: SubscriptionManager
     @Environment(\.dismiss) var dismiss
@@ -46,10 +47,10 @@ struct SubscriptionAddView: View {
     private var urlError: String? {
         guard !trimmedURL.isEmpty else { return nil }
         if !isURLFormatValid {
-            return "網址格式不正確，請輸入以 http:// 或 https:// 開頭的網址"
+            return L10n.string("subscriptions.add.invalidURL")
         }
         if isDuplicateURL {
-            return "此網址已在訂閱列表中"
+            return L10n.string("subscriptions.add.duplicateURL")
         }
         return nil
     }
@@ -62,19 +63,19 @@ struct SubscriptionAddView: View {
 
         VStack(spacing: 20) {
 
-            Text("新增訂閱")
+            Text(L10n.string("subscriptions.add.title"))
                 .font(.title2)
                 .bold()
 
             VStack(alignment: .leading, spacing: 12) {
 
-                TextField("名稱", text: $name)
+                TextField(L10n.string("subscriptions.add.name"), text: $name)
                     .textFieldStyle(.roundedBorder)
 
                 VStack(alignment: .leading, spacing: 4) {
 
                     TextField(
-                        "YouTube 或 Bilibili 頻道/播放清單網址",
+                        L10n.string("subscriptions.add.urlPlaceholder"),
                         text: $url
                     )
                     .textFieldStyle(.roundedBorder)
@@ -90,12 +91,12 @@ struct SubscriptionAddView: View {
                 HStack {
 
                     TextField(
-                        "下載位置 (可留空以使用預設路徑)",
+                        L10n.string("subscriptions.add.folderPlaceholder"),
                         text: $folder
                     )
                     .textFieldStyle(.roundedBorder)
 
-                    Button("選擇") {
+                    Button(L10n.string("common.chooseShort")) {
                         chooseFolder()
                     }
                 }
@@ -105,13 +106,13 @@ struct SubscriptionAddView: View {
 
             HStack {
 
-                Button("取消") {
+                Button(L10n.string("common.cancel")) {
                     dismiss()
                 }
 
                 Spacer()
 
-                Button("儲存") {
+                Button(L10n.string("common.save")) {
                     save()
                 }
                 .buttonStyle(.borderedProminent)
@@ -128,7 +129,7 @@ struct SubscriptionAddView: View {
 
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let item = Subscription(
-            name: trimmedName.isEmpty ? "未命名訂閱" : trimmedName,
+            name: trimmedName.isEmpty ? L10n.string("subscriptions.unnamed") : trimmedName,
             url: trimmedURL,
             downloadFolderPath: folder
         )

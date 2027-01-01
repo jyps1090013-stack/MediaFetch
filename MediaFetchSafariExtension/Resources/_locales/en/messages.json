@@ -1,0 +1,17 @@
+{
+    "extensionDescription": {
+        "message": "Send supported video pages to MediaFetch and start parsing right away."
+    },
+    "actionTitle": {
+        "message": "Open in MediaFetch"
+    },
+    "unsupportedPage": {
+        "message": "MediaFetch: this page is not supported"
+    },
+    "opened": {
+        "message": "MediaFetch: opened"
+    },
+    "openFailed": {
+        "message": "MediaFetch: could not open"
+    }
+}

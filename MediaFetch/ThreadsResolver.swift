@@ -14,21 +14,21 @@ nonisolated enum ThreadsError: LocalizedError, Sendable, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Threads 網址格式不正確。請貼上公開貼文網址，例如 https://www.threads.com/@username/post/短碼"
+            return L10n.string("threads.error.invalidURL")
         case .postNotFound:
-            return "找不到此 Threads 貼文，可能已被刪除或不存在。"
+            return L10n.string("threads.error.postNotFound")
         case .inaccessible:
-            return "無法存取此 Threads 貼文，可能是私人貼文、已刪除，或 Threads 限制未登入存取。"
+            return L10n.string("threads.error.inaccessible")
         case .noVideo:
-            return "此 Threads 貼文不包含可下載的影片或圖片（可能是純文字貼文）。"
+            return L10n.string("threads.error.noMedia")
         case .unsupportedMedia(let detail):
-            return "此 Threads 貼文的媒體格式暫不支援：\(detail)"
+            return L10n.string("threads.error.unsupportedMedia", ["detail": .string(detail)])
         case .network(let detail):
-            return "網路錯誤：\(detail)"
+            return L10n.string("threads.error.network", ["detail": .string(detail)])
         case .server(let code):
-            return "Threads 回應錯誤（HTTP \(code)）。"
+            return L10n.string("threads.error.http", ["code": .int(code)])
         case .parseFailed:
-            return "無法解析 Threads 貼文資料，Threads 頁面格式可能已變更。"
+            return L10n.string("threads.error.parseFailed")
         }
     }
 }
@@ -390,15 +390,15 @@ nonisolated enum ThreadsResolver {
         if chosenVideo == nil && images.isEmpty {
             if !carousel.isEmpty {
                 if !(post["video_dash_manifest"] as? String ?? "").isEmpty {
-                    throw ThreadsError.unsupportedMedia("此貼文僅提供 DASH 串流格式，沒有可下載的漸進式 MP4")
+                    throw ThreadsError.unsupportedMedia(L10n.string("threads.error.dashOnly"))
                 } else if carousel.contains(where: { hasRawVideoVersions(in: $0) }) {
-                    throw ThreadsError.unsupportedMedia("找不到可下載的 HTTP 影片來源（已忽略 blob: 瀏覽器播放網址）")
+                    throw ThreadsError.unsupportedMedia(L10n.string("threads.error.noHTTPSource"))
                 }
             } else if hasRawVideoVersions(in: post) {
-                throw ThreadsError.unsupportedMedia("找不到可下載的 HTTP 影片來源（已忽略 blob: 瀏覽器播放網址）")
+                throw ThreadsError.unsupportedMedia(L10n.string("threads.error.noHTTPSource"))
             } else if !(post["video_dash_manifest"] as? String ?? "").isEmpty
                         || post["giphy_media_info"] is [String: Any] {
-                throw ThreadsError.unsupportedMedia("找不到漸進式 MP4 影片來源")
+                throw ThreadsError.unsupportedMedia(L10n.string("threads.error.noProgressiveMP4"))
             }
             throw ThreadsError.noVideo
         }
@@ -408,7 +408,7 @@ nonisolated enum ThreadsResolver {
         let caption = ((post["caption"] as? [String: Any])?["text"] as? String)
             ?? (post["accessibility_caption"] as? String)
             ?? ""
-        let fallbackKind = chosenVideo == nil ? "圖片" : "影片"
+        let fallbackKind = chosenVideo == nil ? L10n.string("threads.mediaKind.images") : L10n.string("threads.mediaKind.video")
         let title = sanitizedTitle(caption, shortcode: reference.shortcode, fallbackKind: fallbackKind)
         let permalink = (post["permalink"] as? String).flatMap { URL(string: $0) }
             ?? reference.canonicalURL
@@ -428,7 +428,7 @@ nonisolated enum ThreadsResolver {
             duration = parseDuration(fromDASHManifest: post["video_dash_manifest"] as? String)
                 ?? durationString(seconds: parseDuration(fromISO8601: post["video_duration"] as? String))
         } else {
-            duration = "\(images.count) 張圖片"
+            duration = L10n.string("threads.images.count", ["count": .int(images.count)])
         }
 
         let info = YTDLPVideoInfo(

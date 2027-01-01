@@ -8,6 +8,7 @@ internal import SwiftUI
 import AppKit
 
 struct AboutView: View {
+    @EnvironmentObject var localization: LocalizationManager
     private nonisolated static let githubURL = URL(string: "https://github.com/jyps1090013-stack/MediaFetch")!
 
     var body: some View {
@@ -24,7 +25,7 @@ struct AboutView: View {
                 .font(.largeTitle)
                 .fontWeight(.bold)
 
-            Text("版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0")")
+            Text(L10n.string("about.version", ["version": .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0")]))
                 .foregroundColor(.secondary)
 
             Divider()
@@ -49,7 +50,7 @@ struct AboutView: View {
                 Button {
                     NSApplication.shared.terminate(nil)
                 } label: {
-                    Label("關閉", systemImage: "xmark")
+                    Label(L10n.string("common.close"), systemImage: "xmark")
                 }
             }
 

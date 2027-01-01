@@ -58,6 +58,17 @@ struct ThreadsHarness {
 
     @MainActor
     static func run() async {
+        // Install built-in packs so localized strings resolve as in the app (zh-Hant default).
+        do {
+            let repoRoot = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let dir = repoRoot.appendingPathComponent("MediaFetch/Resources/Languages")
+            let zh = LanguagePackValidator.validate(data: try Data(contentsOf: dir.appendingPathComponent("zh-Hant.json")), reference: nil, isBuiltIn: true, appVersion: "1.2.0").pack
+            let en = LanguagePackValidator.validate(data: try Data(contentsOf: dir.appendingPathComponent("en.json")), reference: nil, isBuiltIn: true, appVersion: "1.2.0").pack
+            if let zh, let en { L10n.store.install(chain: [zh, en], activeLanguageID: "zh-Hant") }
+        } catch {
+            check("install built-in packs for harness", false, "\(error)")
+        }
         let fm = FileManager.default
         let workRoot = fm.temporaryDirectory.appendingPathComponent("mf-threads-harness-\(UUID().uuidString)")
         try? fm.createDirectory(at: workRoot, withIntermediateDirectories: true)
@@ -223,7 +234,7 @@ struct ThreadsHarness {
             let video = DownloadNotificationBuilder.completed(
                 title: "  My video  ",
                 uploader: "alvinfoo",
-                mediaSummary: "0:25",
+                imageCount: nil,
                 urlString: "https://www.threads.com/@alvinfoo/post/DJULD4lpPsY"
             )
             check("notification title/subtitle for titled task", video.title == "下載完成" && video.subtitle == "My video", "\(video.title) / \(video.subtitle)")
@@ -232,7 +243,7 @@ struct ThreadsHarness {
             let images = DownloadNotificationBuilder.completed(
                 title: "Photo dump",
                 uploader: "iam_ejf",
-                mediaSummary: "3 張圖片",
+                imageCount: 3,
                 urlString: "https://www.threads.com/@iam_ejf/post/DhkxDoqjnDM"
             )
             check("notification body mentions image count", images.body == "3 張圖片已下載完成", images.body)
@@ -240,7 +251,7 @@ struct ThreadsHarness {
             let fallback = DownloadNotificationBuilder.completed(
                 title: "   ",
                 uploader: nil,
-                mediaSummary: nil,
+                imageCount: nil,
                 urlString: "https://www.youtube.com/watch?v=jNQXAC9IVRw"
             )
             check("notification falls back to host and generic body", fallback.subtitle == "www.youtube.com" && fallback.body == "檔案已下載完成", "\(fallback.subtitle) / \(fallback.body)")
@@ -248,10 +259,115 @@ struct ThreadsHarness {
             let long = DownloadNotificationBuilder.completed(
                 title: String(repeating: "長", count: 200),
                 uploader: nil,
-                mediaSummary: nil,
+                imageCount: nil,
                 urlString: "https://example.com"
             )
             check("notification subtitle truncated to 90 chars", long.subtitle.count == 90, "\(long.subtitle.count)")
+        }
+
+
+        // ---------- 2c. Localization infrastructure ----------
+        print("\n== Localization ==")
+        do {
+            // Built-in packs from the repo tree (harness is not bundled).
+            let repoRoot = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let languagesDir = repoRoot.appendingPathComponent("MediaFetch/Resources/Languages")
+            let zhData = try Data(contentsOf: languagesDir.appendingPathComponent("zh-Hant.json"))
+            let enData = try Data(contentsOf: languagesDir.appendingPathComponent("en.json"))
+            let zhReport = LanguagePackValidator.validate(data: zhData, reference: nil, isBuiltIn: true, appVersion: "1.2.0")
+            let enReport = LanguagePackValidator.validate(data: enData, reference: nil, isBuiltIn: true, appVersion: "1.2.0")
+            check("built-in zh-Hant pack valid", zhReport.isAcceptable, zhReport.errors.joined(separator: ";"))
+            check("built-in en pack valid", enReport.isAcceptable, enReport.errors.joined(separator: ";"))
+            if let zh = zhReport.pack, let en = enReport.pack {
+                check("built-in key sets identical", Set(zh.strings.keys) == Set(en.strings.keys),
+                      "zh=\(zh.strings.count) en=\(en.strings.count)")
+                check("en has no fallback (terminal)", en.fallbackID == nil)
+                check("zh-Hant falls back to en", zh.fallbackID == "en")
+
+                // Fallback: ja pack with one key falls back to English.
+                let jaJSON = """
+                {"schemaVersion":1,"language":{"id":"ja","name":"日本語","fallback":"en"},
+                 "pack":{"version":"1.0.0","author":"Tester"},
+                 "strings":{"downloads.state.downloading":"ダウンロード中","threads.images.count":{"other":"{count} 枚"}}}
+                """
+                let jaReport = LanguagePackValidator.validate(data: Data(jaJSON.utf8), reference: en, isBuiltIn: false, appVersion: "1.2.0")
+                check("partial external pack accepted", jaReport.isAcceptable, jaReport.errors.joined(separator: ";"))
+                check("low coverage warns", jaReport.warnings.contains { $0.contains("80%") })
+                if let ja = jaReport.pack {
+                    let store = LocalizationStore()
+                    store.install(chain: [ja, en], activeLanguageID: "ja")
+                    check("own string wins", store.string("downloads.state.downloading") == "ダウンロード中")
+                    check("missing key falls back to en", store.string("downloads.state.completed") == "Completed")
+                    check("unknown key returns key", store.string("no.such.key") == "no.such.key")
+                    check("plural other form", store.string("threads.images.count", arguments: ["count": .int(3)]) == "3 枚")
+                }
+
+                // Placeholder mismatch drops only that key.
+                let badJSON = """
+                {"schemaVersion":1,"language":{"id":"de","name":"Deutsch"},
+                 "pack":{"version":"1.0.0","author":"Tester"},
+                 "strings":{"settings.language.coverage":"Abdeckung","downloads.state.completed":"Fertig"}}
+                """
+                let badReport = LanguagePackValidator.validate(data: Data(badJSON.utf8), reference: en, isBuiltIn: false, appVersion: "1.2.0")
+                check("placeholder mismatch drops key, keeps pack",
+                      badReport.isAcceptable && badReport.droppedKeys.contains("settings.language.coverage")
+                      && badReport.pack?.strings["downloads.state.completed"] != nil)
+            }
+
+            // Structural rejections.
+            func rejected(_ json: String, _ name: String) {
+                let report = LanguagePackValidator.validate(data: Data(json.utf8), reference: nil, isBuiltIn: false, appVersion: "1.2.0")
+                check(name, !report.isAcceptable, report.errors.joined(separator: ";"))
+            }
+            rejected(#"{"schemaVersion":99,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "schema too new rejected")
+            rejected(#"{"schemaVersion":true,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "boolean schemaVersion rejected")
+            rejected(#"{"schemaVersion":1,"language":{"id":"en","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "built-in override rejected")
+            rejected(#"{"schemaVersion":1,"language":{"id":"und","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "reserved id rejected")
+            rejected(#"{"schemaVersion":1,"language":{"id":"../ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "path traversal id rejected")
+            rejected(#"{"schemaVersion":1,"language":{"id":"xx-YY","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "unknown language rejected")
+            rejected("not json", "malformed JSON rejected")
+
+            // Duplicate keys warn.
+            let dupJSON = #"{"schemaVersion":1,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{"downloads.state.completed":"A","downloads.state.completed":"B"}}"#
+            let dupReport = LanguagePackValidator.validate(data: Data(dupJSON.utf8), reference: nil, isBuiltIn: false, appVersion: "1.2.0")
+            check("duplicate key warned, last wins",
+                  dupReport.warnings.contains { $0.contains("重複") }
+                  && dupReport.pack?.strings["downloads.state.completed"]?.placeholderNames.isEmpty == true)
+
+            // BCP 47 normalization.
+            check("normalize zh-hant-tw", LanguagePackValidator.normalizedLanguageID("zh-hant-tw") == "zh-Hant-TW")
+            check("normalize PT-br", LanguagePackValidator.normalizedLanguageID("PT-br") == "pt-BR")
+            check("reject underscore id", LanguagePackValidator.normalizedLanguageID("zh_TW") == nil)
+
+            // Placeholder formatting.
+            check("placeholder substitute + escape",
+                  LocalizationFormat.format("{{count}} = {count}", arguments: ["count": .int(5)], locale: Locale(identifier: "en")) == "{count} = 5")
+            check("missing argument left as-is",
+                  LocalizationFormat.format("hi {name}", arguments: [:], locale: Locale(identifier: "en")) == "hi {name}")
+            check("unbalanced braces invalid", LocalizationFormat.placeholderNames(in: "hi {name") == nil)
+
+            // CLDR plural categories.
+            func cat(_ id: String, _ n: Int) -> PluralCategory { PluralRules.category(languageID: id, count: n) }
+            check("plural zh other", cat("zh-Hant", 1) == .other && cat("zh-Hant", 0) == .other)
+            check("plural en one/other", cat("en", 1) == .one && cat("en", 0) == .other && cat("en", 2) == .other)
+            check("plural fr zero is one, millions many", cat("fr", 0) == .one && cat("fr", 2) == .other && cat("fr", 1_000_000) == .many)
+            check("plural es zero other, millions many", cat("es", 0) == .other && cat("es", 1) == .one && cat("es", 2_000_000) == .many)
+            check("plural ru 1/21 one, 2/22 few, 5/11 many", cat("ru", 1) == .one && cat("ru", 21) == .one && cat("ru", 22) == .few && cat("ru", 11) == .many && cat("ru", 5) == .many)
+            check("plural pl 21 many (differs from ru)", cat("pl", 21) == .many && cat("pl", 22) == .few && cat("pl", 1) == .one)
+            check("plural cs 2 few, 5 other", cat("cs", 2) == .few && cat("cs", 5) == .other)
+            check("plural ar six forms", cat("ar", 0) == .zero && cat("ar", 2) == .two && cat("ar", 5) == .few && cat("ar", 11) == .many && cat("ar", 100) == .other)
+            if let zh = zhReport.pack, let exported = LocalizationManager.exportData(for: zh) {
+                let roundTrip = LanguagePackValidator.validate(data: exported, reference: enReport.pack, isBuiltIn: true, appVersion: "1.2.0")
+                check("export round-trip preserves keys",
+                      roundTrip.isAcceptable && roundTrip.pack?.strings.count == zh.strings.count,
+                      roundTrip.errors.joined(separator: ";"))
+            } else {
+                check("export round-trip preserves keys", false, "export returned nil")
+            }
+            check("plural unsupported language other", cat("tlh", 1) == .other && !PluralRules.isSupported(languageID: "tlh"))
+        } catch {
+            check("localization tests run", false, "\(error)")
         }
 
         // ---------- 3. Live public Threads video post ----------

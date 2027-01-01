@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		DD9A000B2FFD50000000000B /* MediaFetchSafariExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DD9A00012FFD500000000001 /* MediaFetchSafariExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DD9A00112FFD500000000011 /* _locales in Resources */ = {isa = PBXBuildFile; fileRef = DD9A00102FFD500000000010 /* _locales */; };
+		DD9A00132FFD500000000013 /* images in Resources */ = {isa = PBXBuildFile; fileRef = DD9A00122FFD500000000012 /* images */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -37,7 +39,26 @@
 /* Begin PBXFileReference section */
 		DD806AD62FFD485500DE8D44 /* MediaFetch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MediaFetch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD9A00012FFD500000000001 /* MediaFetchSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MediaFetchSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD9A00102FFD500000000010 /* _locales */ = {isa = PBXFileReference; lastKnownFileType = folder; name = _locales; path = MediaFetchSafariExtension/Resources/_locales; sourceTree = "<group>"; };
+		DD9A00122FFD500000000012 /* images */ = {isa = PBXFileReference; lastKnownFileType = folder; name = images; path = MediaFetchSafariExtension/Resources/images; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		DD9A00142FFD500000000014 /* Exceptions for "MediaFetchSafariExtension" folder in "MediaFetchSafariExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Resources/_locales/en/messages.json,
+				Resources/_locales/zh_TW/messages.json,
+				Resources/images/icon-128.png,
+				Resources/images/icon-256.png,
+				Resources/images/icon-48.png,
+				Resources/images/icon-512.png,
+				Resources/images/icon-96.png,
+				Resources/images/toolbar-icon.svg,
+			);
+			target = DD9A00032FFD500000000003 /* MediaFetchSafariExtension */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		DD806AD82FFD485500DE8D44 /* MediaFetch */ = {
@@ -47,6 +68,9 @@
 		};
 		DD9A00022FFD500000000002 /* MediaFetchSafariExtension */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				DD9A00142FFD500000000014 /* Exceptions for "MediaFetchSafariExtension" folder in "MediaFetchSafariExtension" target */,
+			);
 			path = MediaFetchSafariExtension;
 			sourceTree = "<group>";
 		};
@@ -75,6 +99,8 @@
 			children = (
 				DD806AD82FFD485500DE8D44 /* MediaFetch */,
 				DD9A00022FFD500000000002 /* MediaFetchSafariExtension */,
+				DD9A00102FFD500000000010 /* _locales */,
+				DD9A00122FFD500000000012 /* images */,
 				DD806AD72FFD485500DE8D44 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -188,6 +214,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DD9A00112FFD500000000011 /* _locales in Resources */,
+				DD9A00132FFD500000000013 /* images in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -343,7 +371,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = G5U2788AYB;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -359,7 +387,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = MediaFetch;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xiaoshui.MediaFetch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -388,7 +416,7 @@
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = G5U2788AYB;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -404,7 +432,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = MediaFetch;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xiaoshui.MediaFetch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -431,7 +459,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = G5U2788AYB;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -443,7 +471,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.2.0;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -464,7 +492,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = G5U2788AYB;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -476,7 +504,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.1.0;
+				MARKETING_VERSION = 1.2.0;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,

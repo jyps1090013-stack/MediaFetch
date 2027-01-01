@@ -20,6 +20,65 @@ nonisolated enum VideoSource: String, CaseIterable, Identifiable, Sendable {
     case threads = "Threads"
 
     var id: String { self.rawValue }
+
+    /// Stable localization key; `rawValue` is kept for compatibility and
+    /// must not be used as display text once localization lands.
+    var localizationKey: String {
+        switch self {
+        case .auto: return "createTask.source.auto"
+        case .youtube: return "createTask.source.youtube"
+        case .bilibili: return "createTask.source.bilibili"
+        case .threads: return "createTask.source.threads"
+        }
+    }
+}
+
+/// Browser cookie source for yt-dlp. The raw value is a stable identifier
+/// used in logic; display text comes from `displayName` (and, later, the
+/// localization key), never the other way around.
+nonisolated enum CookieSource: String, CaseIterable, Identifiable, Sendable {
+    case none
+    case safari
+    case chrome
+    case firefox
+    case edge
+    case importFile
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "None"
+        case .safari: return "Safari"
+        case .chrome: return "Chrome"
+        case .firefox: return "Firefox"
+        case .edge: return "Edge"
+        case .importFile: return "匯入 cookies.txt"
+        }
+    }
+
+    var localizationKey: String {
+        switch self {
+        case .none: return "createTask.cookie.none"
+        case .safari: return "createTask.cookie.safari"
+        case .chrome: return "createTask.cookie.chrome"
+        case .firefox: return "createTask.cookie.firefox"
+        case .edge: return "createTask.cookie.edge"
+        case .importFile: return "createTask.cookie.importFile"
+        }
+    }
+
+    /// Value passed to `yt-dlp --cookies-from-browser`; `nil` when cookies
+    /// come from a file or are not used.
+    var ytDLPBrowserName: String? {
+        switch self {
+        case .safari: return "safari"
+        case .chrome: return "chrome"
+        case .firefox: return "firefox"
+        case .edge: return "edge"
+        case .none, .importFile: return nil
+        }
+    }
 }
 
 nonisolated struct YTDLPVideoInfo: Codable, Sendable {
@@ -76,6 +135,16 @@ nonisolated enum ThreadsImageFormat: String, CaseIterable, Identifiable, Sendabl
 
     var id: String { rawValue }
 
+    var localizationKey: String {
+        switch self {
+        case .original: return "threads.imageFormat.original"
+        case .jpeg: return "threads.imageFormat.jpeg"
+        case .png: return "threads.imageFormat.png"
+        case .heic: return "threads.imageFormat.heic"
+        case .avif: return "threads.imageFormat.avif"
+        }
+    }
+
     /// File extension for converted images; `nil` keeps the original format.
     var fileExtension: String? {
         switch self {
@@ -113,6 +182,10 @@ nonisolated enum ThreadsImageMaxDimension: Int, CaseIterable, Identifiable, Send
         self == .original ? "原始尺寸" : "\(rawValue)px"
     }
 
+    var localizationKey: String {
+        self == .original ? "threads.imageSize.original" : "threads.imageSize.pixels"
+    }
+
     var maxPixel: Int? {
         self == .original ? nil : rawValue
     }
@@ -125,6 +198,15 @@ nonisolated enum ThreadsImageQuality: String, CaseIterable, Identifiable, Sendab
     case compact = "輕量 (60%)"
 
     var id: String { rawValue }
+
+    var localizationKey: String {
+        switch self {
+        case .original: return "threads.imageQuality.original"
+        case .high: return "threads.imageQuality.high"
+        case .standard: return "threads.imageQuality.standard"
+        case .compact: return "threads.imageQuality.compact"
+        }
+    }
 
     /// Quality value passed to `sips -s formatOptions`.
     var formatOptions: Int? {
@@ -144,7 +226,7 @@ nonisolated struct DownloadOptions: Sendable {
     var videoQuality: String = "1080"
     var audioFormat: String = "mp3"
     var videoFormat: String = "mp4"
-    var browserCookie: String = "None"
+    var browserCookie: CookieSource = .none
     var cookiesFilePath: String = ""
     var downloadPlaylist: Bool = false
     var audioQuality = "0"
@@ -154,6 +236,9 @@ nonisolated struct DownloadOptions: Sendable {
     var threadsImageQuality: ThreadsImageQuality = .original
 }
 
+/// Download task state. The Chinese raw values are persisted in
+/// `subscriptions.json` and must never change; display text uses
+/// `localizationKey` instead.
 nonisolated enum DownloadState: String, Codable, Sendable {
     case pending = "等待中"
     case downloading = "下載中"
@@ -161,6 +246,17 @@ nonisolated enum DownloadState: String, Codable, Sendable {
     case completed = "已完成"
     case failed = "失敗"
     case cancelled = "已取消"
+
+    var localizationKey: String {
+        switch self {
+        case .pending: return "downloads.state.pending"
+        case .downloading: return "downloads.state.downloading"
+        case .processing: return "downloads.state.processing"
+        case .completed: return "downloads.state.completed"
+        case .failed: return "downloads.state.failed"
+        case .cancelled: return "downloads.state.cancelled"
+        }
+    }
 }
 
 @MainActor
@@ -182,29 +278,35 @@ class DownloadTask: Identifiable, ObservableObject {
     var cancelHandler: (() -> Void)?
     let subscriptionID: UUID?
     let subscriptionVideoID: String?
+    /// Number of images for Threads image downloads; `nil` for other tasks.
+    /// Structured data for notifications, replacing text sniffing on
+    /// `info.durationString`.
+    let imageCount: Int?
     var onUpdate: (() -> Void)?
 
     init(
         url: String,
         info: YTDLPVideoInfo? = nil,
         subscriptionID: UUID? = nil,
-        subscriptionVideoID: String? = nil
+        subscriptionVideoID: String? = nil,
+        imageCount: Int? = nil
     ) {
         self.url = url
         self.info = info
         self.subscriptionID = subscriptionID
         self.subscriptionVideoID = subscriptionVideoID
+        self.imageCount = imageCount
     }
 
     func cancel() {
         if process?.isRunning == true {
             process?.terminate()
             state = .cancelled
-            appendLog("\n=== 任務已由使用者取消 ===")
+            appendLog("\n" + L10n.string("log.cancelledByUser"))
         } else if let cancelHandler, state != .completed && state != .failed && state != .cancelled {
             cancelHandler()
             state = .cancelled
-            appendLog("\n=== 任務已由使用者取消 ===")
+            appendLog("\n" + L10n.string("log.cancelledByUser"))
         }
     }
 
