@@ -118,7 +118,7 @@ nonisolated enum PluralRules {
         case "ro":
             return { n in
                 if n == 1 { return .one }
-                if n == 0 || (1...19).contains(n % 100) { return .few }
+                if n == 0 || (2...19).contains(n % 100) { return .few }
                 return .other
             }
         case "lt":
@@ -137,6 +137,7 @@ nonisolated enum PluralRules {
             return { n in
                 if n == 1 { return .one }
                 if n == 2 { return .two }
+                if n != 0 && n % 10 == 0 { return .many }
                 return .other
             }
         case "ar":
@@ -434,6 +435,14 @@ nonisolated enum LanguagePackValidator {
             report.errors.append(L10n.string("languagePack.error.missingLanguage"))
             return report
         }
+        guard isAcceptableMetadata(name) else {
+            report.errors.append(metadataError("language.name"))
+            return report
+        }
+        if let englishName = language["englishName"] as? String, !isAcceptableMetadata(englishName) {
+            report.errors.append(metadataError("language.englishName"))
+            return report
+        }
         guard let id = normalizedLanguageID(rawID) else {
             report.errors.append(L10n.string("languagePack.error.invalidLanguageID", ["id": .string(rawID)]))
             return report
@@ -470,17 +479,33 @@ nonisolated enum LanguagePackValidator {
             report.errors.append(L10n.string("languagePack.error.missingPackInfo"))
             return report
         }
+        guard isAcceptableMetadata(author) else {
+            report.errors.append(metadataError("pack.author"))
+            return report
+        }
         let packDescription = packInfo["description"] as? String
         if let packDescription, packDescription.count > 300 {
             report.errors.append(L10n.string("languagePack.error.descriptionTooLong"))
             return report
         }
+        if let packDescription, !isAcceptableMetadata(packDescription) {
+            report.errors.append(metadataError("pack.description"))
+            return report
+        }
         var homepage = packInfo["homepage"] as? String
+        if let value = homepage, !isAcceptableMetadata(value) {
+            report.errors.append(metadataError("pack.homepage"))
+            return report
+        }
         if let value = homepage, !value.hasPrefix("https://") {
             report.warnings.append(L10n.string("languagePack.warning.homepageNotHTTPS"))
             homepage = nil
         }
         let minAppVersion = packInfo["minAppVersion"] as? String
+        if let minAppVersion, !isAcceptableMetadata(minAppVersion) {
+            report.errors.append(metadataError("pack.minAppVersion"))
+            return report
+        }
         if let minAppVersion, compareVersions(minAppVersion, appVersion) == .orderedDescending {
             report.warnings.append(L10n.string("languagePack.warning.minAppVersion", ["version": .string(minAppVersion)]))
         }
@@ -558,8 +583,11 @@ nonisolated enum LanguagePackValidator {
     private static func isInteger(_ value: Any) -> Bool {
         guard let number = value as? NSNumber else { return false }
         // Bool bridges to NSNumber with objCType "c".
-        return String(cString: number.objCType) != "c"
-            && number.doubleValue == Double(number.intValue)
+        guard String(cString: number.objCType) != "c" else { return false }
+        // JSON floating-point numbers such as `1.0` or `1e0` bridge to a
+        // floating NSNumber even when their value is whole; reject them.
+        guard !CFNumberIsFloatType(number) else { return false }
+        return number.doubleValue == Double(number.intValue)
     }
 
     static func isVersionString(_ value: String) -> Bool {
@@ -639,13 +667,36 @@ nonisolated enum LanguagePackValidator {
 
     private static func isAcceptableText(_ string: String) -> Bool {
         guard string.count <= maxValueCharacters else { return false }
+        guard !hasForbiddenCharacters(string, allowingWhitespace: true) else { return false }
         guard LocalizationFormat.placeholderNames(in: string) != nil else { return false }
-        for scalar in string.unicodeScalars {
-            if scalar.value < 0x20 && scalar != "\n" && scalar != "\t" { return false }
-            if (0x202A...0x202E).contains(scalar.value) { return false }
-            if (0x2066...0x2069).contains(scalar.value) { return false }
-        }
         return true
+    }
+
+    /// Rejects control characters (C0, DEL, C1) and bidi override/isolate
+    /// characters. Translation strings may contain newline and tab; metadata
+    /// fields are single-line and may not contain any control characters.
+    private static func hasForbiddenCharacters(_ string: String, allowingWhitespace: Bool) -> Bool {
+        for scalar in string.unicodeScalars {
+            if scalar.value == 0x0A || scalar.value == 0x09 {
+                if allowingWhitespace { continue }
+                return true
+            }
+            if scalar.value < 0x20 || scalar.value == 0x7F || (0x80...0x9F).contains(scalar.value) {
+                return true
+            }
+            if (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isAcceptableMetadata(_ string: String) -> Bool {
+        !hasForbiddenCharacters(string, allowingWhitespace: false)
+    }
+
+    private static func metadataError(_ field: String) -> String {
+        L10n.string("languagePack.error.invalidMetadata", ["field": .string(field)])
     }
 
     /// Lexical scan for duplicate keys inside the top-level `strings`
@@ -734,6 +785,9 @@ final class LocalizationManager: ObservableObject {
     @Published private(set) var loadWarning: String?
 
     private let defaults: UserDefaults
+    /// File each loaded external pack came from (normally `<id>.json`, but
+    /// hand-copied files may use another name).
+    private var externalPackFiles: [String: URL] = [:]
     private static let selectionKey = "selectedLanguageID"
 
     var locale: Locale { Locale(identifier: activeID) }
@@ -775,19 +829,47 @@ final class LocalizationManager: ObservableObject {
         let reference = loaded.first { $0.id == "en" }
 
         let directory = Self.languagesDirectory
-        let files = (try? FileManager.default.contentsOfDirectory(
+        let files = ((try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil
-        )) ?? []
-        for file in files where file.pathExtension.lowercased() == "json" {
-            guard let data = try? Data(contentsOf: file) else { continue }
+        )) ?? [])
+            .filter { $0.pathExtension.lowercased() == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // Two files may declare the same language id; keep one pack per id
+        // (preferring the canonical `<id>.json` written by import) so the
+        // Settings picker never receives duplicate identifiers.
+        var externalByID: [String: (pack: LanguagePack, file: URL)] = [:]
+        for file in files {
+            guard !Self.fileExceedsLimit(file),
+                  let data = try? Data(contentsOf: file) else { continue }
             let report = LanguagePackValidator.validate(
                 data: data, reference: reference, isBuiltIn: false, appVersion: appVersion
             )
-            if let pack = report.pack {
-                loaded.append(pack)
+            guard let pack = report.pack else { continue }
+            let canonical = "\(pack.id).json"
+            if let existing = externalByID[pack.id] {
+                if file.lastPathComponent == canonical,
+                   existing.file.lastPathComponent != canonical {
+                    externalByID[pack.id] = (pack, file)
+                }
+            } else {
+                externalByID[pack.id] = (pack, file)
             }
         }
+        externalPackFiles = [:]
+        for id in externalByID.keys.sorted() {
+            guard let entry = externalByID[id] else { continue }
+            loaded.append(entry.pack)
+            externalPackFiles[id] = entry.file
+        }
         packs = loaded
+    }
+
+    /// Checks a file's size on disk before reading it into memory.
+    nonisolated private static func fileExceedsLimit(_ url: URL) -> Bool {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            return false
+        }
+        return size > LanguagePackValidator.maxFileBytes
     }
 
     private func loadBuiltInPack(id: String) -> LanguagePack? {
@@ -795,7 +877,7 @@ final class LocalizationManager: ObservableObject {
         // the file up by name instead of assuming a Languages/ subfolder.
         let url = Bundle.main.url(forResource: id, withExtension: "json", subdirectory: "Languages")
             ?? Bundle.main.url(forResource: id, withExtension: "json")
-        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        guard let url, !Self.fileExceedsLimit(url), let data = try? Data(contentsOf: url) else { return nil }
         return LanguagePackValidator.validate(
             data: data, reference: nil, isBuiltIn: true, appVersion: appVersion
         ).pack
@@ -830,16 +912,45 @@ final class LocalizationManager: ObservableObject {
     private func applySelection() {
         loadWarning = nil
         var resolved = selectedID == "system" ? resolveSystemLanguage() : selectedID
+        var fellBack = false
         if !packs.contains(where: { $0.id == resolved }) {
             // Selected external pack missing/invalid: fall back to
             // Traditional Chinese, keep the stored selection so restoring
             // the file re-activates it.
-            loadWarning = L10n.string("settings.language.missingPackWarning")
+            fellBack = true
             resolved = "zh-Hant"
         }
         activeID = resolved
         L10n.store.install(chain: fallbackChain(startingAt: resolved), activeLanguageID: resolved)
+        if fellBack {
+            // Resolve the warning after installing the fallback chain so a
+            // cold start never surfaces the raw localization key.
+            loadWarning = L10n.string("settings.language.missingPackWarning")
+        }
         revision += 1
+    }
+
+    /// A Picker needs a selection tag that exists in its list. When the
+    /// stored external pack is missing, keep it in `selectedID` so restoring
+    /// the file re-activates it, but show the fallback language that is
+    /// actually active instead of leaving the Picker blank.
+    nonisolated static func pickerSelectionID(
+        selectedID: String,
+        activeID: String,
+        availableIDs: [String]
+    ) -> String {
+        let available = Set(availableIDs)
+        if selectedID == "system" || available.contains(selectedID) {
+            return selectedID
+        }
+        if available.contains(activeID) {
+            return activeID
+        }
+        return availableIDs.first ?? "system"
+    }
+
+    var pickerSelectionID: String {
+        Self.pickerSelectionID(selectedID: selectedID, activeID: activeID, availableIDs: packs.map(\.id))
     }
 
     /// Selected pack → declared fallback(s) → English (terminal).
@@ -862,16 +973,34 @@ final class LocalizationManager: ObservableObject {
 
     // MARK: Import / export / remove
 
-    /// Validates a candidate pack file without installing it.
-    func validateImport(at url: URL) -> LanguagePackValidationReport {
+    /// Reads a candidate pack file once and returns both the validation
+    /// report and the exact bytes that were validated, so the import sheet
+    /// never re-reads a file that could have changed in between.
+    nonisolated static func readImportFile(
+        at url: URL,
+        reference: LanguagePack?,
+        appVersion: String
+    ) -> (report: LanguagePackValidationReport, data: Data?) {
+        if fileExceedsLimit(url) {
+            var report = LanguagePackValidationReport()
+            report.errors.append(L10n.string("languagePack.error.tooLarge"))
+            return (report, nil)
+        }
         guard let data = try? Data(contentsOf: url) else {
             var report = LanguagePackValidationReport()
             report.errors.append(L10n.string("languagePack.error.unreadableFile"))
-            return report
+            return (report, nil)
         }
-        return LanguagePackValidator.validate(
-            data: data, reference: referencePack, isBuiltIn: false, appVersion: appVersion
+        let report = LanguagePackValidator.validate(
+            data: data, reference: reference, isBuiltIn: false, appVersion: appVersion
         )
+        return (report, data)
+    }
+
+    /// Validates a candidate pack file without installing it. The returned
+    /// data is the exact bytes validated and should be passed to `install`.
+    func validateImport(at url: URL) -> (report: LanguagePackValidationReport, data: Data?) {
+        Self.readImportFile(at: url, reference: referencePack, appVersion: appVersion)
     }
 
     /// Installs a previously validated pack atomically. The file name is
@@ -939,8 +1068,30 @@ final class LocalizationManager: ObservableObject {
     }
 
     func removeExternalPack(id: String) throws {
-        let file = Self.languagesDirectory.appendingPathComponent("\(id).json")
-        try FileManager.default.removeItem(at: file)
+        let directory = Self.languagesDirectory
+        let files = ((try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil
+        )) ?? []).filter { $0.pathExtension.lowercased() == "json" }
+        let reference = referencePack
+        var removed = false
+        for file in files {
+            let matches: Bool
+            if file == externalPackFiles[id] || file.lastPathComponent == "\(id).json" {
+                matches = true
+            } else {
+                guard !Self.fileExceedsLimit(file),
+                      let data = try? Data(contentsOf: file) else { continue }
+                let report = LanguagePackValidator.validate(
+                    data: data, reference: reference, isBuiltIn: false, appVersion: appVersion
+                )
+                matches = report.pack?.id == id
+            }
+            if matches {
+                try FileManager.default.removeItem(at: file)
+                removed = true
+            }
+        }
+        guard removed else { throw CocoaError(.fileNoSuchFile) }
         if selectedID == id {
             selectedID = "system"
             defaults.set(selectedID, forKey: Self.selectionKey)

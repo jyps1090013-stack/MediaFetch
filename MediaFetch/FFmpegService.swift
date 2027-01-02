@@ -2,29 +2,77 @@ import Foundation
 
 nonisolated final class FFmpegService {
 
+    /// Normalized key used to compare output paths safely, including on
+    /// case-insensitive file systems.
+    nonisolated static func normalizedPathKey(_ url: URL) -> String {
+        url.standardizedFileURL.path.lowercased()
+    }
+
+    /// Picks a non-colliding output URL in the input file's directory. The
+    /// result never equals the input file, an existing file, or a reserved
+    /// path. Existing convention (`name-converted.ext`) is preserved.
+    nonisolated static func outputURL(
+        for inputFile: URL,
+        outputFormat: String,
+        reservedPaths: Set<String> = [],
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL {
+        let directory = inputFile.deletingLastPathComponent()
+        let stem = inputFile.deletingPathExtension().lastPathComponent
+        let inputKey = normalizedPathKey(inputFile)
+        let reserved = Set(reservedPaths.map { $0.lowercased() })
+
+        func candidate(suffix: String) -> URL {
+            directory
+                .appendingPathComponent(stem + suffix)
+                .appendingPathExtension(outputFormat)
+        }
+        func isTaken(_ url: URL) -> Bool {
+            let key = normalizedPathKey(url)
+            if key == inputKey { return true }
+            if reserved.contains(key) { return true }
+            return fileExists(url.path)
+        }
+
+        var output = candidate(suffix: "")
+        if isTaken(output) {
+            output = candidate(suffix: "-converted")
+            var counter = 2
+            while isTaken(output) {
+                output = candidate(suffix: "-converted-\(counter)")
+                counter += 1
+            }
+        }
+        return output
+    }
+
     static func convert(
         inputFile: URL,
         outputFormat: String,
         ffmpegPath: String,
+        outputURL: URL? = nil,
+        outputArguments: [String] = [],
         progressHandler: @escaping (Double) -> Void,
         logHandler: @escaping (String) -> Void
     ) async throws -> URL {
 
-        let outputDirectory = inputFile.deletingLastPathComponent()
-
-        let outputFileName =
-            inputFile
-                .deletingPathExtension()
-                .appendingPathExtension(outputFormat)
-                .lastPathComponent
-
-        // Avoid overwriting the input file when input and output formats match.
-        var outputFile = outputDirectory.appendingPathComponent(outputFileName)
-        if outputFile.standardizedFileURL.path == inputFile.standardizedFileURL.path {
-            let base = inputFile.deletingPathExtension().lastPathComponent + "-converted"
-            outputFile = outputDirectory
-                .appendingPathComponent(base)
-                .appendingPathExtension(outputFormat)
+        let inputKey = normalizedPathKey(inputFile)
+        let outputFile: URL
+        if let requestedOutput = outputURL {
+            let requestedKey = normalizedPathKey(requestedOutput)
+            if requestedKey == inputKey || FileManager.default.fileExists(atPath: requestedOutput.path) {
+                let format = requestedOutput.pathExtension.isEmpty ? outputFormat : requestedOutput.pathExtension
+                outputFile = Self.outputURL(
+                    for: inputFile,
+                    outputFormat: format,
+                    reservedPaths: [requestedKey]
+                )
+            } else {
+                outputFile = requestedOutput
+            }
+        } else {
+            // Avoid overwriting the input file or any existing file.
+            outputFile = Self.outputURL(for: inputFile, outputFormat: outputFormat)
         }
 
         return try await Task.detached(priority: .userInitiated) {
@@ -72,8 +120,8 @@ nonisolated final class FFmpegService {
 
                 // 讓 FFmpeg 輸出機器可讀的進度
                 "-progress", "pipe:1",
-                "-nostats",
-
+                "-nostats"
+            ] + outputArguments + [
                 outputFile.path
             ]
 
@@ -133,16 +181,16 @@ nonisolated final class FFmpegService {
 
             // MARK: - Error / Log Output
 
+            let stderrBuffer = LockedTextBuffer()
+
             stderrPipe.fileHandleForReading.readabilityHandler = { handle in
 
                 let data = handle.availableData
 
-                guard !data.isEmpty,
-                      let output = String(data: data, encoding: .utf8)
-                else {
-                    return
-                }
+                guard !data.isEmpty else { return }
 
+                let output = String(decoding: data, as: UTF8.self)
+                stderrBuffer.append(output)
                 logHandler(output)
             }
 
@@ -153,15 +201,38 @@ nonisolated final class FFmpegService {
             stdoutPipe.fileHandleForReading.readabilityHandler = nil
             stderrPipe.fileHandleForReading.readabilityHandler = nil
 
-            if process.terminationStatus != 0 {
+            // Drain any stderr that arrived just before the process exited so
+            // the failure reason is not lost to a pending readability callback.
+            let remainingStderr = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+            if !remainingStderr.isEmpty {
+                let text = String(decoding: remainingStderr, as: UTF8.self)
+                stderrBuffer.append(text)
+                logHandler(text)
+            }
 
+            if process.terminationStatus != 0 {
+                let reason = Self.errorReason(from: stderrBuffer.value)
+                // Never leave a partial output behind; the input and any
+                // pre-existing files are untouched because outputFile is new.
+                if outputFile.standardizedFileURL != inputFile.standardizedFileURL,
+                   FileManager.default.fileExists(atPath: outputFile.path) {
+                    try? FileManager.default.removeItem(at: outputFile)
+                }
+                let message: String
+                if let reason, !reason.isEmpty {
+                    message = L10n.string("converter.error.failedDetail", [
+                        "code": .int(Int(process.terminationStatus)),
+                        "reason": .string(reason)
+                    ])
+                } else {
+                    message = L10n.string("converter.error.failed", [
+                        "code": .int(Int(process.terminationStatus))
+                    ])
+                }
                 throw NSError(
                     domain: "FFmpegError",
                     code: Int(process.terminationStatus),
-                    userInfo: [
-                        NSLocalizedDescriptionKey:
-                            L10n.string("converter.error.failed", ["code": .int(Int(process.terminationStatus))])
-                    ]
+                    userInfo: [NSLocalizedDescriptionKey: message]
                 )
             }
 
@@ -169,6 +240,36 @@ nonisolated final class FFmpegService {
 
             return outputFile
         }.value
+    }
+
+    /// Extracts a concise, human-readable reason from FFmpeg's stderr log.
+    private nonisolated static func errorReason(from stderr: String) -> String? {
+        let lines = stderr
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let errorLines = lines.filter { line in
+            let lower = line.lowercased()
+            return lower.contains("error")
+                || lower.contains("invalid")
+                || lower.contains("unable")
+                || lower.contains("failed")
+                || lower.contains("no such file")
+                || lower.contains("permission denied")
+                || lower.contains("not found")
+                || lower.contains("unsupported")
+                || lower.contains("does not contain")
+        }
+        guard var reason = errorLines.last ?? lines.last else { return nil }
+        // Strip the leading `[component @ 0x...]` prefix when present.
+        if reason.hasPrefix("["), let close = reason.firstIndex(of: "]") {
+            let after = reason[reason.index(after: close)...].trimmingCharacters(in: .whitespaces)
+            if !after.isEmpty { reason = String(after) }
+        }
+        if reason.count > 300 {
+            reason = String(reason.prefix(300)) + "..."
+        }
+        return reason
     }
 
     // MARK: - 解析影片長度
@@ -200,5 +301,23 @@ nonisolated final class FFmpegService {
         let seconds = Double(output[secondRange]) ?? 0
 
         return hours * 3600 + minutes * 60 + seconds
+    }
+}
+
+/// Thread-safe accumulator for FFmpeg stderr output.
+nonisolated private final class LockedTextBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text = ""
+
+    func append(_ chunk: String) {
+        lock.lock()
+        text += chunk
+        lock.unlock()
+    }
+
+    var value: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return text
     }
 }

@@ -32,9 +32,9 @@ struct AboutView: View {
                 .frame(width: 250)
 
             VStack(spacing: 8) {
-                Label("Powered by yt-dlp", systemImage: "terminal")
-                Label("Powered by FFmpeg", systemImage: "film")
-                Label("Built with SwiftUI", systemImage: "swift")
+                Label(L10n.string("about.poweredByYTDLP"), systemImage: "terminal")
+                Label(L10n.string("about.poweredByFFmpeg"), systemImage: "film")
+                Label(L10n.string("about.builtWithSwiftUI"), systemImage: "swift")
             }
             .font(.subheadline)
 
@@ -44,7 +44,7 @@ struct AboutView: View {
                 Button {
                     NSWorkspace.shared.open(Self.githubURL)
                 } label: {
-                    Label("GitHub", systemImage: "link")
+                    Label(L10n.string("about.github"), systemImage: "link")
                 }
 
                 Button {

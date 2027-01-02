@@ -44,7 +44,8 @@ are never executed.
 }
 ```
 
-- `schemaVersion`：目前為 `1`。比 App 支援版本新會被拒絕。
+- `schemaVersion`：目前為 `1`，必須是 JSON 整數（`1.0`、`1e0` 或布林值會被拒絕）。
+  比 App 支援版本新會被拒絕。
 - `language.id`：BCP 47 語言代碼（如 `ja`、`pt-BR`、`zh-Hant`）。
   不得與內建語言（`zh-Hant`、`en`）相同，也不得使用保留字
   `system`、`und`。
@@ -73,14 +74,17 @@ are never executed.
 
 可用形式：`zero`、`one`、`two`、`few`、`many`、`other`。
 App 依語言的 CLDR 整數複數規則自動選形（支援 zh/ja/ko、en/de/fr/es、
-ru/pl/cs、ar 等多種語言）；未支援的語言一律使用 `other` 形並在匯入時警告。
+ru/pl/cs、ro/he、ar 等多種語言）；未支援的語言一律使用 `other` 形並在匯入時警告。
 各複數形式的佔位符必須一致。
 
 ## 限制與安全 / Limits and safety
 
 - 檔案上限 2 MB、最多 5000 條、單一譯文最多 2000 字元。
-- 譯文不得含控制字元（換行與 tab 除外）或 bidi 覆寫字元，
+- 譯文不得含控制字元（換行與 tab 除外）或 bidi 覆寫／隔離字元，
   違規的條目會被丟棄並警告，不會拒絕整份語言包。
+- Metadata（`language.name`、`language.englishName`、`pack.version`、
+  `pack.author`、`pack.description`、`pack.homepage`、`pack.minAppVersion`）
+  不得含任何控制字元或 bidi 覆寫／隔離字元，違規會拒絕整份語言包並指出欄位。
 - 結構錯誤（不是 JSON、缺 `language.id`、代碼無效、覆蓋內建語言等）
   會拒絕整份語言包，並在匯入時列出原因。
 - 匯入的語言包存放在

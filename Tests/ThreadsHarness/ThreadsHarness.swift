@@ -322,6 +322,8 @@ struct ThreadsHarness {
             }
             rejected(#"{"schemaVersion":99,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "schema too new rejected")
             rejected(#"{"schemaVersion":true,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "boolean schemaVersion rejected")
+            rejected(#"{"schemaVersion":1.0,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "floating-point schemaVersion 1.0 rejected")
+            rejected(#"{"schemaVersion":1e0,"language":{"id":"ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "exponent schemaVersion 1e0 rejected")
             rejected(#"{"schemaVersion":1,"language":{"id":"en","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "built-in override rejected")
             rejected(#"{"schemaVersion":1,"language":{"id":"und","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "reserved id rejected")
             rejected(#"{"schemaVersion":1,"language":{"id":"../ja","name":"x"},"pack":{"version":"1.0.0","author":"a"},"strings":{}}"#, "path traversal id rejected")
@@ -357,6 +359,12 @@ struct ThreadsHarness {
             check("plural pl 21 many (differs from ru)", cat("pl", 21) == .many && cat("pl", 22) == .few && cat("pl", 1) == .one)
             check("plural cs 2 few, 5 other", cat("cs", 2) == .few && cat("cs", 5) == .other)
             check("plural ar six forms", cat("ar", 0) == .zero && cat("ar", 2) == .two && cat("ar", 5) == .few && cat("ar", 11) == .many && cat("ar", 100) == .other)
+            check("plural ro 0/2/19 few, 1 one, 20/100/101 other",
+                  cat("ro", 0) == .few && cat("ro", 1) == .one && cat("ro", 2) == .few
+                  && cat("ro", 19) == .few && cat("ro", 20) == .other && cat("ro", 100) == .other && cat("ro", 101) == .other)
+            check("plural he 1 one, 2 two, 10/20 many, 0/3/11 other",
+                  cat("he", 1) == .one && cat("he", 2) == .two && cat("he", 10) == .many
+                  && cat("he", 20) == .many && cat("he", 0) == .other && cat("he", 3) == .other && cat("he", 11) == .other)
             if let zh = zhReport.pack, let exported = LocalizationManager.exportData(for: zh) {
                 let roundTrip = LanguagePackValidator.validate(data: exported, reference: enReport.pack, isBuiltIn: true, appVersion: "1.2.0")
                 check("export round-trip preserves keys",
@@ -366,8 +374,512 @@ struct ThreadsHarness {
                 check("export round-trip preserves keys", false, "export returned nil")
             }
             check("plural unsupported language other", cat("tlh", 1) == .other && !PluralRules.isSupported(languageID: "tlh"))
+
+            // Metadata filtering: control and bidi override/isolate characters.
+            func metadataReport(
+                name: String = "日本語",
+                englishName: String? = nil,
+                author: String = "Tester",
+                description: String? = nil,
+                homepage: String? = nil,
+                minAppVersion: String? = nil
+            ) -> LanguagePackValidationReport {
+                var language: [String: Any] = ["id": "ja", "name": name]
+                if let englishName { language["englishName"] = englishName }
+                var pack: [String: Any] = ["version": "1.0.0", "author": author]
+                if let description { pack["description"] = description }
+                if let homepage { pack["homepage"] = homepage }
+                if let minAppVersion { pack["minAppVersion"] = minAppVersion }
+                let root: [String: Any] = [
+                    "schemaVersion": 1, "language": language, "pack": pack, "strings": [:]
+                ]
+                let data = try! JSONSerialization.data(withJSONObject: root)
+                return LanguagePackValidator.validate(data: data, reference: nil, isBuiltIn: false, appVersion: "1.2.0")
+            }
+            let cleanMeta = metadataReport(
+                name: "日本語", englishName: "Japanese", author: "測試者",
+                description: "説明文", homepage: "https://example.com", minAppVersion: "1.2.0"
+            )
+            check("valid unicode metadata accepted", cleanMeta.isAcceptable, cleanMeta.errors.joined(separator: ";"))
+            let bidiName = metadataReport(name: "Ja\u{202E}va")
+            check("metadata bidi override in language.name rejected",
+                  !bidiName.isAcceptable && bidiName.errors.contains { $0.contains("language.name") })
+            let controlEnglish = metadataReport(englishName: "Eng\u{0001}lish")
+            check("metadata control char in language.englishName rejected",
+                  !controlEnglish.isAcceptable && controlEnglish.errors.contains { $0.contains("language.englishName") })
+            let controlAuthor = metadataReport(author: "Bad\u{0007}Author")
+            check("metadata control char in pack.author rejected",
+                  !controlAuthor.isAcceptable && controlAuthor.errors.contains { $0.contains("pack.author") })
+            let newlineDescription = metadataReport(description: "line1\nline2")
+            check("metadata control char in pack.description rejected",
+                  !newlineDescription.isAcceptable && newlineDescription.errors.contains { $0.contains("pack.description") })
+            let bidiHomepage = metadataReport(homepage: "https://example.com/\u{2066}")
+            check("metadata bidi isolate in pack.homepage rejected",
+                  !bidiHomepage.isAcceptable && bidiHomepage.errors.contains { $0.contains("pack.homepage") })
+            let controlMinVersion = metadataReport(minAppVersion: "1.2.0\u{0007}")
+            check("metadata control char in pack.minAppVersion rejected",
+                  !controlMinVersion.isAcceptable && controlMinVersion.errors.contains { $0.contains("pack.minAppVersion") })
+
+            // Import reads the candidate file once and returns the validated bytes.
+            let importURL = workRoot.appendingPathComponent("import-test-ja.json")
+            let importJSON = """
+            {"schemaVersion":1,"language":{"id":"ja","name":"日本語","fallback":"en"},
+             "pack":{"version":"1.0.0","author":"Tester"},
+             "strings":{"downloads.state.downloading":"ダウンロード中"}}
+            """
+            try Data(importJSON.utf8).write(to: importURL)
+            let importResult = LocalizationManager.readImportFile(
+                at: importURL, reference: enReport.pack, appVersion: "1.2.0"
+            )
+            check("import reads file once and returns validated data",
+                  importResult.report.isAcceptable && importResult.data == Data(importJSON.utf8),
+                  importResult.report.errors.joined(separator: ";"))
+            let missingResult = LocalizationManager.readImportFile(
+                at: workRoot.appendingPathComponent("does-not-exist.json"),
+                reference: enReport.pack, appVersion: "1.2.0"
+            )
+            check("missing import file returns error and no data",
+                  !missingResult.report.isAcceptable && missingResult.data == nil)
+
+            // Picker selection resolution when a stored external pack is missing.
+            let pickerIDs = ["zh-Hant", "en"]
+            check("picker keeps available selection",
+                  LocalizationManager.pickerSelectionID(selectedID: "en", activeID: "en", availableIDs: pickerIDs) == "en")
+            check("picker keeps follow-system selection",
+                  LocalizationManager.pickerSelectionID(selectedID: "system", activeID: "en", availableIDs: pickerIDs) == "system")
+            check("picker shows active fallback for missing external pack",
+                  LocalizationManager.pickerSelectionID(selectedID: "ja", activeID: "zh-Hant", availableIDs: pickerIDs) == "zh-Hant")
+            check("picker falls back to a packed language when active is unavailable",
+                  LocalizationManager.pickerSelectionID(selectedID: "ja", activeID: "xx", availableIDs: pickerIDs) == "zh-Hant")
+            check("picker falls back to system when no packs",
+                  LocalizationManager.pickerSelectionID(selectedID: "ja", activeID: "zh-Hant", availableIDs: []) == "system")
         } catch {
             check("localization tests run", false, "\(error)")
+        }
+
+        // ---------- 2d. Converter engine ----------
+        print("\n== Converter engine ==")
+        do {
+            // Content signatures are authoritative; extensions are only hints.
+            let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0])
+            check("magic PNG detected as image", ConverterMagic.sniff(data: pngHeader, fileExtension: "mp4")?.kind == .image)
+            check("magic JPEG detected as image", ConverterMagic.sniff(data: Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 0, count: 8), fileExtension: "txt")?.kind == .image)
+            check("magic GIF detected as image", ConverterMagic.sniff(data: Data("GIF89a".utf8) + Data(repeating: 0, count: 8), fileExtension: "")?.kind == .image)
+            var riffWebp = Data("RIFF".utf8)
+            riffWebp.append(Data(repeating: 0, count: 4))
+            riffWebp.append(Data("WEBP".utf8))
+            check("magic WebP detected as image", ConverterMagic.sniff(data: riffWebp, fileExtension: "bin")?.label == "WebP")
+            var riffWave = Data("RIFF".utf8)
+            riffWave.append(Data(repeating: 0, count: 4))
+            riffWave.append(Data("WAVE".utf8))
+            check("magic WAV detected as audio", ConverterMagic.sniff(data: riffWave, fileExtension: "mp4")?.kind == .audio)
+            var riffAvi = Data("RIFF".utf8)
+            riffAvi.append(Data(repeating: 0, count: 4))
+            riffAvi.append(Data("AVI ".utf8))
+            check("magic AVI detected as video", ConverterMagic.sniff(data: riffAvi, fileExtension: "png")?.kind == .video)
+            check("magic FLAC detected as audio", ConverterMagic.sniff(data: Data("fLaC".utf8) + Data(repeating: 0, count: 8), fileExtension: "mp3")?.kind == .audio)
+            check("magic OGG detected as audio", ConverterMagic.sniff(data: Data("OggS".utf8) + Data(repeating: 0, count: 8), fileExtension: "xyz")?.kind == .audio)
+            check("magic Matroska detected as video", ConverterMagic.sniff(data: Data([0x1A, 0x45, 0xDF, 0xA3]) + Data(repeating: 0, count: 8), fileExtension: "png")?.kind == .video)
+            var ftypMov = Data([0, 0, 0, 0x18])
+            ftypMov.append(Data("ftyp".utf8))
+            ftypMov.append(Data("qt  ".utf8))
+            ftypMov.append(Data(repeating: 0, count: 8))
+            check("magic MOV detected as video", ConverterMagic.sniff(data: ftypMov, fileExtension: "png")?.label == "MOV")
+            var ftypM4A = Data([0, 0, 0, 0x18])
+            ftypM4A.append(Data("ftyp".utf8))
+            ftypM4A.append(Data("M4A ".utf8))
+            ftypM4A.append(Data(repeating: 0, count: 8))
+            check("magic M4A detected as audio", ConverterMagic.sniff(data: ftypM4A, fileExtension: "mp4")?.kind == .audio)
+            var ftypHeic = Data([0, 0, 0, 0x18])
+            ftypHeic.append(Data("ftyp".utf8))
+            ftypHeic.append(Data("heic".utf8))
+            ftypHeic.append(Data(repeating: 0, count: 8))
+            check("magic HEIC detected as image", ConverterMagic.sniff(data: ftypHeic, fileExtension: "jpg")?.label == "HEIC")
+            check("magic ID3 detected as audio", ConverterMagic.sniff(data: Data("ID3".utf8) + Data(repeating: 0, count: 8), fileExtension: "txt")?.kind == .audio)
+            check("unknown bytes have no signature", ConverterMagic.sniff(data: Data("hello world".utf8), fileExtension: "png") == nil)
+
+            // FFmpeg probe parsing.
+            let probeText = """
+            Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mov':
+              Duration: 00:00:05.50, start: 0.000000, bitrate: 400 kb/s
+              Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 320x240, 30 fps, 30 tbr, 15360 tbn
+              Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 128 kb/s (default)
+            """
+            if let parsed = ConverterFileInspector.parseProbeOutput(probeText) {
+                check("probe parses video+audio metadata",
+                      parsed.hasVideo && parsed.hasAudio && parsed.width == 320 && parsed.height == 240
+                      && parsed.videoCodec == "h264" && parsed.audioCodec == "aac"
+                      && parsed.sampleRate == 44100 && parsed.channels == 2
+                      && (parsed.duration ?? 0) > 5.4 && (parsed.duration ?? 0) < 5.6,
+                      "\(parsed)")
+            } else {
+                check("probe parses video+audio metadata", false, "nil")
+            }
+            let audioProbe = """
+            Input #0, wav, from 'a.wav':
+              Duration: 00:00:02.00, start: 0.000000, bitrate: 1411 kb/s
+              Stream #0:0: Audio: pcm_s16le ([1][0][0][0] / 0x0001), 48000 Hz, 5.1, s16, 1411 kb/s
+            """
+            if let parsed = ConverterFileInspector.parseProbeOutput(audioProbe) {
+                check("probe parses audio metadata",
+                      parsed.hasAudio && !parsed.hasVideo && parsed.audioCodec == "pcm_s16le"
+                      && parsed.sampleRate == 48000 && parsed.channels == 6,
+                      "\(parsed)")
+            } else {
+                check("probe parses audio metadata", false, "nil")
+            }
+            let coverProbe = """
+            Input #0, mp3, from 'song.mp3':
+              Duration: 00:00:03.00, start: 0.000000, bitrate: 128 kb/s
+              Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s
+              Stream #0:1: Video: mjpeg (Baseline), yuvj420p(pc), 300x300 [SAR 1:1 DAR 1:1], 90k tbr, 90k tbn (attached pic)
+            """
+            if let parsed = ConverterFileInspector.parseProbeOutput(coverProbe) {
+                check("probe ignores attached cover art", parsed.hasAudio && !parsed.hasVideo && parsed.audioCodec == "mp3", "\(parsed)")
+            } else {
+                check("probe ignores attached cover art", false, "nil")
+            }
+            check("probe rejects non-media output", ConverterFileInspector.parseProbeOutput("Invalid data found when processing input") == nil)
+
+            // Capability parsing and format filtering.
+            let encoderTable = """
+            Encoders:
+             V..... = Video
+             A..... = Audio
+             ------
+             V....D libx264              H.264
+             V....D mjpeg                MJPEG
+             V..... png                  PNG
+             V..... gif                  GIF
+             V..... libvpx-vp9           VP9
+             A....D aac                  AAC
+             A....D libmp3lame           MP3
+             A....D flac                 FLAC
+             A....D pcm_s16le            PCM
+             A....D libopus              Opus
+            """
+            let muxerTable = """
+            File formats:
+             D. = Demuxing supported
+             .E = Muxing supported
+             --
+             DE mp4              MP4
+              E matroska         Matroska
+              E mov              QuickTime
+              E webm             WebM
+              E mp3              MP3
+              E ipod             iPod
+              E wav              WAV
+              E flac             FLAC
+              E gif              GIF
+              E image2           image2
+            """
+            let baseCaps = FFmpegCapabilities.parse(encodersOutput: encoderTable, muxersOutput: muxerTable)
+            check("capabilities parse encoders and muxers",
+                  baseCaps.encoders.contains("libx264") && baseCaps.encoders.contains("aac")
+                  && baseCaps.encoders.contains("png") && !baseCaps.encoders.contains("libwebp")
+                  && baseCaps.muxers.contains("mp4") && baseCaps.muxers.contains("matroska")
+                  && baseCaps.muxers.contains("ipod") && !baseCaps.muxers.contains("webp"),
+                  "enc=\(baseCaps.encoders.count) mux=\(baseCaps.muxers.count)")
+
+            let imageIDs = ConverterFormatCatalog.availableFormats(for: .image, capabilities: baseCaps).map(\.id)
+            check("image formats hide WebP without WebP encoder", imageIDs == ["png", "jpg", "gif"], "\(imageIDs)")
+            let webpCaps = FFmpegCapabilities(
+                encoders: baseCaps.encoders.union(["libwebp"]),
+                muxers: baseCaps.muxers.union(["webp"])
+            )
+            let imageWithWebp = ConverterFormatCatalog.availableFormats(for: .image, capabilities: webpCaps).map(\.id)
+            check("image formats include WebP when supported", imageWithWebp == ["png", "jpg", "gif", "webp"], "\(imageWithWebp)")
+            check("WebP requires both encoder and muxer",
+                  !FFmpegCapabilities(encoders: baseCaps.encoders.union(["libwebp"]), muxers: baseCaps.muxers).supports(ConverterFormatCatalog.webp)
+                  && !FFmpegCapabilities(encoders: baseCaps.encoders, muxers: baseCaps.muxers.union(["webp"])).supports(ConverterFormatCatalog.webp))
+
+            let videoIDs = ConverterFormatCatalog.availableFormats(for: .video, capabilities: baseCaps).map(\.id)
+            check("video formats include video outputs and audio extraction",
+                  videoIDs == ["mp4", "mkv", "mov", "webm", "gif", "mp3", "m4a", "wav", "flac"], "\(videoIDs)")
+            let videoSections = ConverterFormatCatalog.sections(for: .video, capabilities: baseCaps)
+            check("video format sections group video and audio",
+                  videoSections.map(\.group) == [.video, .audio]
+                  && videoSections.first?.formats.map(\.id) == ["mp4", "mkv", "mov", "webm", "gif"]
+                  && videoSections.last?.formats.map(\.id) == ["mp3", "m4a", "wav", "flac"])
+            let audioIDs = ConverterFormatCatalog.availableFormats(for: .audio, capabilities: baseCaps).map(\.id)
+            check("audio formats only offer audio outputs", audioIDs == ["mp3", "m4a", "wav", "flac"], "\(audioIDs)")
+            let audioSections = ConverterFormatCatalog.sections(for: .audio, capabilities: baseCaps)
+            check("audio sections never include video", audioSections.map(\.group) == [.audio], "\(audioSections.map(\.group))")
+
+            let noX264Caps = FFmpegCapabilities(
+                encoders: baseCaps.encoders.subtracting(["libx264"]),
+                muxers: baseCaps.muxers
+            )
+            let noX264VideoIDs = ConverterFormatCatalog.availableFormats(for: .video, capabilities: noX264Caps).map(\.id)
+            check("missing video encoder hides dependent video formats",
+                  noX264VideoIDs == ["webm", "gif", "mp3", "m4a", "wav", "flac"], "\(noX264VideoIDs)")
+            let noAudioEncCaps = FFmpegCapabilities(
+                encoders: baseCaps.encoders.subtracting(["aac", "libmp3lame", "flac", "pcm_s16le", "libopus"]),
+                muxers: baseCaps.muxers
+            )
+            let noAudioIDs = ConverterFormatCatalog.availableFormats(for: .audio, capabilities: noAudioEncCaps).map(\.id)
+            check("missing audio encoders hide all audio formats", noAudioIDs.isEmpty, "\(noAudioIDs)")
+
+            check("default image format is PNG", ConverterFormatCatalog.defaultFormat(for: .image, capabilities: baseCaps)?.id == "png")
+            check("default video format is MP4", ConverterFormatCatalog.defaultFormat(for: .video, capabilities: baseCaps)?.id == "mp4")
+            check("default audio format is MP3", ConverterFormatCatalog.defaultFormat(for: .audio, capabilities: baseCaps)?.id == "mp3")
+            let noMp4Caps = FFmpegCapabilities(encoders: baseCaps.encoders, muxers: baseCaps.muxers.subtracting(["mp4"]))
+            check("default video falls back when MP4 unavailable",
+                  ConverterFormatCatalog.defaultFormat(for: .video, capabilities: noMp4Caps)?.id == "mkv",
+                  ConverterFormatCatalog.defaultFormat(for: .video, capabilities: noMp4Caps)?.id ?? "nil")
+            check("unsupported kind has no formats",
+                  ConverterFormatCatalog.availableFormats(for: .unsupported, capabilities: baseCaps).isEmpty
+                  && ConverterFormatCatalog.defaultFormat(for: .unsupported, capabilities: baseCaps) == nil
+                  && ConverterFormatCatalog.sections(for: .unsupported, capabilities: baseCaps).isEmpty)
+            check("no capabilities hides every format",
+                  ConverterFormatCatalog.availableFormats(for: .image, capabilities: .none).isEmpty
+                  && ConverterFormatCatalog.availableFormats(for: .video, capabilities: .none).isEmpty
+                  && ConverterFormatCatalog.availableFormats(for: .audio, capabilities: .none).isEmpty)
+
+            let mp4Args = baseCaps.resolvedArguments(for: ConverterFormatCatalog.mp4, sourceKind: .video) ?? []
+            check("MP4 arguments select verified codecs", mp4Args == ["-c:a", "aac", "-c:v", "libx264"], "\(mp4Args)")
+            let m4aArgs = baseCaps.resolvedArguments(for: ConverterFormatCatalog.m4a, sourceKind: .video) ?? []
+            check("audio extraction disables video stream", m4aArgs == ["-vn", "-c:a", "aac"], "\(m4aArgs)")
+            let pngArgs = baseCaps.resolvedArguments(for: ConverterFormatCatalog.png, sourceKind: .image) ?? []
+            check("image conversion writes one frame and no audio", pngArgs == ["-an", "-c:v", "png", "-frames:v", "1"], "\(pngArgs)")
+            check("unavailable format has no arguments", baseCaps.resolvedArguments(for: ConverterFormatCatalog.webp, sourceKind: .image) == nil)
+
+            // Batch planning: collisions, existing outputs and source protection.
+            let plannerDir = workRoot.appendingPathComponent("converter-planner")
+            let dirA = plannerDir.appendingPathComponent("a")
+            let dirB = plannerDir.appendingPathComponent("b")
+            try? fm.createDirectory(at: dirA, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: dirB, withIntermediateDirectories: true)
+            let clip1 = dirA.appendingPathComponent("clip.mov")
+            let clip2 = dirA.appendingPathComponent("clip.mkv")
+            let clipExisting = dirA.appendingPathComponent("clip.mp4")
+            let otherClip = dirB.appendingPathComponent("clip.mov")
+            let photo = dirA.appendingPathComponent("photo.png")
+            for url in [clip1, clip2, clipExisting, otherClip, photo] {
+                fm.createFile(atPath: url.path, contents: Data([0]))
+            }
+            let planned = ConverterBatchPlanner.plan(items: [
+                ConverterBatchItem(url: clip1, sourceKind: .video, format: ConverterFormatCatalog.mp4),
+                ConverterBatchItem(url: clip2, sourceKind: .video, format: ConverterFormatCatalog.mp4),
+                ConverterBatchItem(url: otherClip, sourceKind: .video, format: ConverterFormatCatalog.mp4),
+                ConverterBatchItem(url: photo, sourceKind: .image, format: ConverterFormatCatalog.png),
+                ConverterBatchItem(url: photo, sourceKind: .image, format: ConverterFormatCatalog.webp)
+            ], capabilities: baseCaps)
+            check("planner skips unsupported formats and converts the rest", planned.count == 4, "\(planned.map(\.outputURL.lastPathComponent))")
+            if planned.count == 4 {
+                check("planner avoids existing files and duplicate names",
+                      planned[0].outputURL.lastPathComponent == "clip-converted.mp4"
+                      && planned[1].outputURL.lastPathComponent == "clip-converted-2.mp4"
+                      && planned[2].outputURL == dirB.appendingPathComponent("clip.mp4")
+                      && planned[3].outputURL.lastPathComponent == "photo-converted.png",
+                      planned.map(\.outputURL.lastPathComponent).joined(separator: " | "))
+                check("planned outputs never equal inputs",
+                      planned.allSatisfy { $0.outputURL.standardizedFileURL != $0.inputURL.standardizedFileURL })
+            }
+            let reservedOutput = FFmpegService.outputURL(
+                for: clip1,
+                outputFormat: "mp4",
+                reservedPaths: [
+                    FFmpegService.normalizedPathKey(dirA.appendingPathComponent("clip.mp4")),
+                    FFmpegService.normalizedPathKey(dirA.appendingPathComponent("clip-converted.mp4"))
+                ]
+            )
+            check("outputURL respects reserved paths", reservedOutput.lastPathComponent == "clip-converted-2.mp4", reservedOutput.lastPathComponent)
+            check("planner yields no jobs without capabilities",
+                  ConverterBatchPlanner.plan(items: [
+                    ConverterBatchItem(url: photo, sourceKind: .image, format: ConverterFormatCatalog.png)
+                  ], capabilities: .none).isEmpty)
+
+            // Real file inspection.
+            let ffmpegPath = "/opt/homebrew/bin/ffmpeg"
+            let haveFFmpeg = fm.isExecutableFile(atPath: ffmpegPath)
+            func runProcess(_ executable: String, _ arguments: [String]) -> Int32 {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: executable)
+                p.arguments = arguments
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                do { try p.run() } catch { return -1 }
+                p.waitUntilExit()
+                return p.terminationStatus
+            }
+
+            let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            let pngData = Data(base64Encoded: pngBase64)!
+            let pngFile = workRoot.appendingPathComponent("sample.png")
+            let disguisedPNG = workRoot.appendingPathComponent("actually-png.mp4")
+            try pngData.write(to: pngFile)
+            try pngData.write(to: disguisedPNG)
+            let fakePNG = workRoot.appendingPathComponent("fake.png")
+            try Data("this is not an image".utf8).write(to: fakePNG)
+            let junkMP4 = workRoot.appendingPathComponent("junk.mp4")
+            try Data(repeating: 0x41, count: 64).write(to: junkMP4)
+            let fakeDir = workRoot.appendingPathComponent("folder.png")
+            try fm.createDirectory(at: fakeDir, withIntermediateDirectories: true)
+
+            let pngInfo = ConverterFileInspector.inspectSync(url: pngFile, ffmpegPath: nil)
+            check("inspector detects PNG image and dimensions",
+                  pngInfo.kind == .image && pngInfo.fileSize == Int64(pngData.count)
+                  && pngInfo.details.width == 1 && pngInfo.details.height == 1,
+                  "\(pngInfo.kind) \(pngInfo.details)")
+            let disguisedInfo = ConverterFileInspector.inspectSync(url: disguisedPNG, ffmpegPath: nil)
+            check("inspector detects image by content, not extension",
+                  disguisedInfo.kind == .image && disguisedInfo.formatLabel == "PNG",
+                  "\(disguisedInfo.kind) \(disguisedInfo.formatLabel)")
+            let fakeInfo = ConverterFileInspector.inspectSync(url: fakePNG, ffmpegPath: nil)
+            check("inspector rejects fake .png as unsupported", fakeInfo.kind == .unsupported)
+            let junkInfo = ConverterFileInspector.inspectSync(url: junkMP4, ffmpegPath: haveFFmpeg ? ffmpegPath : nil)
+            check("inspector rejects junk .mp4 as unsupported", junkInfo.kind == .unsupported)
+            let dirInfo = ConverterFileInspector.inspectSync(url: fakeDir, ffmpegPath: nil)
+            check("inspector rejects directories", dirInfo.kind == .unsupported)
+            let missingInfo = ConverterFileInspector.inspectSync(url: workRoot.appendingPathComponent("missing.png"), ffmpegPath: nil)
+            check("inspector rejects missing files", missingInfo.kind == .unsupported)
+
+            if haveFFmpeg {
+                let movFile = workRoot.appendingPathComponent("sample.mov")
+                let movDisguised = workRoot.appendingPathComponent("sample-video.png")
+                let wavFile = workRoot.appendingPathComponent("sample.wav")
+                let wavDisguised = workRoot.appendingPathComponent("sample-audio.mp4")
+                let videoExit = runProcess(ffmpegPath, [
+                    "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc=duration=1:size=160x120:rate=10",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                    movFile.path
+                ])
+                let audioExit = runProcess(ffmpegPath, [
+                    "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                    "-c:a", "pcm_s16le", wavFile.path
+                ])
+                check("converter fixtures generated", videoExit == 0 && audioExit == 0, "video=\(videoExit) audio=\(audioExit)")
+
+                if videoExit == 0 && audioExit == 0 {
+                    try? fm.copyItem(at: movFile, to: movDisguised)
+                    try? fm.copyItem(at: wavFile, to: wavDisguised)
+
+                    let videoInfo = ConverterFileInspector.inspectSync(url: movFile, ffmpegPath: ffmpegPath)
+                    check("inspector detects video and metadata",
+                          videoInfo.kind == .video && videoInfo.details.width == 160 && videoInfo.details.height == 120
+                          && videoInfo.details.videoCodec == "h264" && videoInfo.details.audioCodec == "aac"
+                          && (videoInfo.details.duration ?? 0) > 0.5,
+                          "\(videoInfo.kind) \(videoInfo.details)")
+                    let audioInfo = ConverterFileInspector.inspectSync(url: wavFile, ffmpegPath: ffmpegPath)
+                    check("inspector detects audio and metadata",
+                          audioInfo.kind == .audio && audioInfo.details.audioCodec == "pcm_s16le"
+                          && audioInfo.details.sampleRate != nil && audioInfo.details.channels != nil
+                          && (audioInfo.details.duration ?? 0) > 0.5,
+                          "\(audioInfo.kind) \(audioInfo.details)")
+                    let videoDisguisedInfo = ConverterFileInspector.inspectSync(url: movDisguised, ffmpegPath: ffmpegPath)
+                    check("inspector detects video renamed to .png",
+                          videoDisguisedInfo.kind == .video, "\(videoDisguisedInfo.kind) \(videoDisguisedInfo.formatLabel)")
+                    let audioDisguisedInfo = ConverterFileInspector.inspectSync(url: wavDisguised, ffmpegPath: ffmpegPath)
+                    check("inspector detects audio renamed to .mp4",
+                          audioDisguisedInfo.kind == .audio, "\(audioDisguisedInfo.kind) \(audioDisguisedInfo.formatLabel)")
+
+                    if let caps = FFmpegCapabilities.load(ffmpegPath: ffmpegPath) {
+                        check("real FFmpeg capabilities loaded",
+                              caps.encoders.contains("libx264") && caps.muxers.contains("mp4"),
+                              "enc=\(caps.encoders.count) mux=\(caps.muxers.count)")
+                        let expectedWebP = caps.encoders.contains(where: { ["libwebp", "libwebp_anim", "webp"].contains($0) })
+                            && caps.muxers.contains("webp")
+                        check("real FFmpeg WebP availability matches encoders and muxers",
+                              caps.supports(ConverterFormatCatalog.webp) == expectedWebP,
+                              "supported=\(caps.supports(ConverterFormatCatalog.webp))")
+                        check("real FFmpeg supports standard image formats",
+                              caps.supports(ConverterFormatCatalog.png) && caps.supports(ConverterFormatCatalog.jpg)
+                              && caps.supports(ConverterFormatCatalog.gif))
+                        check("real FFmpeg supports standard video and audio formats",
+                              caps.supports(ConverterFormatCatalog.mp4) && caps.supports(ConverterFormatCatalog.mp3)
+                              && caps.supports(ConverterFormatCatalog.m4a) && caps.supports(ConverterFormatCatalog.wav)
+                              && caps.supports(ConverterFormatCatalog.flac))
+
+                        if let imageFormat = ConverterFormatCatalog.defaultFormat(for: .image, capabilities: caps) {
+                            let jobs = ConverterBatchPlanner.plan(items: [
+                                ConverterBatchItem(url: pngFile, sourceKind: .image, format: imageFormat)
+                            ], capabilities: caps)
+                            if let job = jobs.first {
+                                do {
+                                    let before = try Data(contentsOf: pngFile)
+                                    let out = try await FFmpegService.convert(
+                                        inputFile: pngFile,
+                                        outputFormat: job.outputFormatID,
+                                        ffmpegPath: ffmpegPath,
+                                        outputURL: job.outputURL,
+                                        outputArguments: job.arguments,
+                                        progressHandler: { _ in },
+                                        logHandler: { _ in }
+                                    )
+                                    check("real image conversion succeeds with verified arguments",
+                                          fm.fileExists(atPath: out.path) && out.lastPathComponent == "sample-converted.png",
+                                          out.lastPathComponent)
+                                    check("real image conversion preserves the source file",
+                                          (try? Data(contentsOf: pngFile)) == before)
+                                } catch {
+                                    check("real image conversion succeeds with verified arguments", false, "\(error.localizedDescription)")
+                                }
+                            } else {
+                                check("real image conversion succeeds with verified arguments", false, "no planned job")
+                            }
+                        }
+
+                        if let m4aFormat = ConverterFormatCatalog.format(withID: "m4a", for: .video) {
+                            let jobs = ConverterBatchPlanner.plan(items: [
+                                ConverterBatchItem(url: movFile, sourceKind: .video, format: m4aFormat)
+                            ], capabilities: caps)
+                            if let job = jobs.first {
+                                do {
+                                    let out = try await FFmpegService.convert(
+                                        inputFile: movFile,
+                                        outputFormat: job.outputFormatID,
+                                        ffmpegPath: ffmpegPath,
+                                        outputURL: job.outputURL,
+                                        outputArguments: job.arguments,
+                                        progressHandler: { _ in },
+                                        logHandler: { _ in }
+                                    )
+                                    let outputProbe = ConverterFileInspector.probe(url: out, ffmpegPath: ffmpegPath)
+                                    check("video to M4A extracts audio without video stream",
+                                          fm.fileExists(atPath: out.path) && outputProbe?.hasAudio == true && outputProbe?.hasVideo == false,
+                                          "audio=\(outputProbe?.hasAudio ?? false) video=\(outputProbe?.hasVideo ?? false)")
+                                } catch {
+                                    check("video to M4A extracts audio without video stream", false, "\(error.localizedDescription)")
+                                }
+                            }
+                        }
+
+                        // Failure path: reason surfaced, no partial output left behind.
+                        let failSrc = workRoot.appendingPathComponent("fail-src.png")
+                        try pngData.write(to: failSrc)
+                        let failOut = workRoot.appendingPathComponent("fail-src-out.png")
+                        do {
+                            _ = try await FFmpegService.convert(
+                                inputFile: failSrc,
+                                outputFormat: "png",
+                                ffmpegPath: ffmpegPath,
+                                outputURL: failOut,
+                                outputArguments: ["-c:v", "definitely_missing_encoder"],
+                                progressHandler: { _ in },
+                                logHandler: { _ in }
+                            )
+                            check("failed conversion reports reason and cleans partial output", false, "unexpected success")
+                        } catch {
+                            let message = error.localizedDescription
+                            check("failed conversion reports reason and cleans partial output",
+                                  !message.isEmpty && !fm.fileExists(atPath: failOut.path)
+                                  && fm.fileExists(atPath: failSrc.path),
+                                  message)
+                        }
+                    } else {
+                        check("real FFmpeg capabilities loaded", false, "FFmpegCapabilities.load returned nil")
+                    }
+                }
+            } else {
+                print("  (skipping real FFmpeg converter tests; ffmpeg not found at \(ffmpegPath))")
+            }
+        } catch {
+            check("converter tests run", false, "\(error)")
         }
 
         // ---------- 3. Live public Threads video post ----------

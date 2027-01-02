@@ -37,13 +37,13 @@ Built with SwiftUI, MediaFetch combines video downloading, media conversion, and
 
 - **Native macOS interface** — Built with SwiftUI for a familiar macOS experience.
 - **Video downloading** — Supports video downloading workflows through yt-dlp.
-- **YouTube, Bilibili, and Threads support** — Provides source selection and URL detection for supported platforms, including public Threads video posts.
+- **YouTube, Bilibili, and Threads support** — Provides source selection and URL detection for supported platforms, including public Threads video and image posts.
 - **Video and audio options** — Configure video quality, output format, and audio-only downloads.
 - **Playlist downloads** — Supports downloading entire playlists.
-- **Browser cookies** — Supports browser cookie options and importing a `cookies.txt` file for compatible downloads.
+- **Browser cookies** — Supports browser cookie options and importing a `cookies.txt` file for compatible downloads. When using Safari cookies, grant MediaFetch Full Disk Access in **System Settings → Privacy & Security → Full Disk Access**; the app detects this and offers buttons to open Settings and check again.
 - **Download progress** — View task status, progress, speed, remaining time, and logs.
 - **Completion notifications** — Shows a macOS system notification (with sound) when a download finishes; clicking it brings MediaFetch back to the front. Can be turned off in Settings.
-- **Media conversion** — Provides a graphical interface for converting media files through FFmpeg.
+- **Smart media conversion** — The Converter automatically identifies images, videos, and audio from file content (not just the extension), previews images and video frames, and shows media information such as resolution, duration, video/audio codecs, sample rate, and channel count. Drop multiple files for batch conversion with overall progress and per-file status; output formats are offered dynamically based on your installed FFmpeg build's actual capabilities. Selected files stay in place when you change format, conversions automatically avoid overwriting source or existing files, unsupported files show a clear notice, and failed conversions display FFmpeg's reason and remove partial output.
 - **Automatic tool setup** — Detects yt-dlp and FFmpeg, shows their installed versions, and can install, repair, or update them directly from Settings, with download progress and verification.
 - **Checksum-verified downloads** — yt-dlp downloads are verified against the published SHA2-256 checksum before installation.
 - **Cached update checks** — Update checks are cached so MediaFetch does not query the release servers on every launch.
@@ -130,7 +130,7 @@ Each subscription supports:
 
 ## Threads support and limitations
 
-MediaFetch can download videos from **public Threads posts**. Paste a post URL such as:
+MediaFetch can download videos, single images, and image carousels from **public Threads posts**. Paste a post URL such as:
 
 - `https://www.threads.com/@username/post/<shortcode>`
 - `https://www.threads.net/@username/post/<shortcode>`
@@ -144,6 +144,7 @@ Supported options:
 
 - **Video** — keep the original MP4 or remux to MKV.
 - **Audio only** — MP3, M4A, or FLAC (via FFmpeg).
+- **Images** — download single images or pick individual items from a carousel, with format (original/JPG/PNG/HEIC/AVIF), maximum size, and quality options.
 
 Limitations and known compatibility issues:
 
@@ -162,8 +163,8 @@ Limitations and known compatibility issues:
 MediaFetch 1.2.0 adds a full multilingual system. The interface ships in
 Traditional Chinese and English and switches instantly in **Settings >
 Language** — no restart needed. You can also follow the system language.
-Existing users keep Traditional Chinese after upgrading until they choose
-otherwise.
+New installs start in Traditional Chinese, and existing users keep Traditional
+Chinese after upgrading until they choose otherwise.
 
 Language packs are simple JSON files anyone can write and share. Import,
 export, and remove packs in Settings, or export a translation template with
@@ -171,7 +172,10 @@ every key to start a new language. Missing translations fall back
 automatically, and packs are validated on import (they are plain data and
 are never executed). See [LANGUAGE_PACKS.md](LANGUAGE_PACKS.md) for the
 format, placeholders, and plural rules. The Safari extension follows the
-Safari/system language (Traditional Chinese and English).
+Safari/system language (Traditional Chinese and English; other languages
+fall back to English). macOS-provided menu items follow the system language
+through the app's declared localizations (English and Traditional Chinese),
+independently of the in-app language setting.
 
 ## Building from Source
 
@@ -219,12 +223,12 @@ MediaFetch 是一個開源的 macOS 專案，希望透過簡潔、直覺的圖�
 
 - **原生 macOS 介面** — 使用 SwiftUI 打造，提供符合 macOS 使用習慣的操作體驗。
 - **影片下載** — 透過 yt-dlp 處理影片下載。
-- **支援 YouTube、Bilibili 與 Threads** — 提供來源選擇，並可依影片網址辨識支援的平台，包含公開的 Threads 影片貼文。
+- **支援 YouTube、Bilibili 與 Threads** — 提供來源選擇，並可依影片網址辨識支援的平台，包含公開的 Threads 影片與圖片貼文。
 - **影片與音訊選項** — 可設定影片畫質、輸出格式，以及僅下載音訊。
 - **播放清單下載** — 支援下載整個播放清單。
 - **瀏覽器 Cookie** — 提供瀏覽器 Cookie 選項，也支援匯入 `cookies.txt` 檔案，以供相容的下載情境使用。使用 Safari Cookie 時，需在「系統設定 → 隱私權與安全性 → 完全取得磁碟存取權」開啟 MediaFetch；應用程式會主動偵測並提供開啟設定與重新檢查的按鈕。
 - **下載進度** — 查看任務狀態、下載進度、速度、剩餘時間及詳細日誌。
-- **媒體轉檔** — 透過 FFmpeg 提供圖形化的媒體檔案轉檔介面。
+- **智慧媒體轉檔** — 轉檔工具會依檔案內容（而非只靠副檔名）自動辨識圖片、影片與音訊，提供圖片與影片畫面前置預覽，並顯示解析度、時長、視訊／音訊編解碼器、取樣率與聲道數等媒體資訊。可拖放多個檔案進行批次轉換，顯示整體進度與個別檔案狀態；輸出格式會依目前安裝的 FFmpeg 實際能力動態提供。切換格式不會清空已選檔案，轉換會自動避免覆寫原始檔與既有檔案，不支援的格式會有清楚提示，失敗時則顯示 FFmpeg 的錯誤原因並清除不完整的輸出檔。
 - **自動化管理工具** — 自動偵測 yt-dlp 與 FFmpeg、顯示目前版本，並可直接在「設定」頁面安裝、修復或更新，過程包含下載進度與執行驗證。
 - **下載檔案校驗** — 下載 yt-dlp 時會比對官方公布的 SHA2-256 校驗碼，確認無誤後才進行安裝。
 - **更新檢查快取** — 更新檢查結果會被快取，避免每次啟動都重複向伺服器查詢。
@@ -311,7 +315,7 @@ MediaFetch 尋找 yt-dlp 或 FFmpeg 時，會依下列順序檢查，並使用�
 
 ## Threads 支援與限制
 
-MediaFetch 可以下載**公開的 Threads 影片貼文**。請貼上貼文網址，例如：
+MediaFetch 可以從**公開的 Threads 貼文**下載影片、單張圖片與多圖輪播。請貼上貼文網址，例如：
 
 - `https://www.threads.com/@username/post/<shortcode>`
 - `https://www.threads.net/@username/post/<shortcode>`
@@ -325,6 +329,7 @@ MediaFetch 會自動辨識 Threads 網址，以行動裝置瀏覽器 User-Agent 
 
 - **影片** — 保留原始 MP4，或轉封裝為 MKV。
 - **僅下載音訊** — MP3、M4A 或 FLAC（透過 FFmpeg）。
+- **圖片** — 下載單張圖片，或在多圖輪播中逐張勾選，並可選擇格式（原始/JPG/PNG/HEIC/AVIF）、最大尺寸與畫質。
 
 使用限制與已知相容性問題：
 
@@ -342,13 +347,17 @@ MediaFetch 會自動辨識 Threads 網址，以行動裝置瀏覽器 User-Agent 
 
 MediaFetch 1.2.0 加入完整的多語言系統。介面內建繁體中文與英文，在
 「設定 → 語言」即可即時切換、不需重新啟動，也可以選擇跟隨系統語言。
-現有使用者升級後預設維持繁體中文，不會突然切換。
+全新安裝首次啟動預設使用繁體中文；現有使用者升級後預設維持繁體中文，
+不會突然切換。
 
 語言包是任何人都能撰寫與分享的簡單 JSON 檔案：可在設定中匯入、匯出、
 移除，或匯出含全部 key 的翻譯範本開始製作新語言。缺少的翻譯會自動
 fallback，匯入時會驗證語言包（純資料、不會被執行）。格式、佔位符與
 複數規則詳見 [LANGUAGE_PACKS.md](LANGUAGE_PACKS.md)。Safari 擴充功能
-跟隨 Safari／系統語言（繁體中文與英文）。
+跟隨 Safari／系統語言（繁體中文與英文，其他語言以英文顯示）。macOS
+系統選單文字跟隨系統語言（英文與繁體中文），不受 App 內語言設定影響。
+
+版本變更紀錄請見 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 從原始碼建置
 

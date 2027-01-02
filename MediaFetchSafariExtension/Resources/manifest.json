@@ -25,5 +25,5 @@
         "tabs",
         "nativeMessaging"
     ],
-    "default_locale": "zh_TW"
+    "default_locale": "en"
 }

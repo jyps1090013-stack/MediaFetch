@@ -168,6 +168,7 @@ struct MainView: View {
 
     struct TaskListView: View {
         @EnvironmentObject var manager: DownloadManager
+        @EnvironmentObject var localization: LocalizationManager
 
         var body: some View {
             ZStack {
@@ -196,6 +197,7 @@ struct MainView: View {
     }
 
     struct TaskCardView: View {
+        @EnvironmentObject var localization: LocalizationManager
         @ObservedObject var task: DownloadTask
 
         var body: some View {
@@ -313,6 +315,7 @@ struct MainView: View {
     struct CreateTaskView: View {
         @Binding var isPresented: Bool
         @EnvironmentObject var manager: DownloadManager
+        @EnvironmentObject var localization: LocalizationManager
 
         @State private var options: DownloadOptions
         @State private var phase: Phase = .input
@@ -366,13 +369,16 @@ struct MainView: View {
         let vFormats = ["mp4", "mkv", "webm"]
         let threadsVFormats = ["mp4", "mkv"]
         let aFormats = ["mp3", "m4a", "flac"]
-        let aQualities = [
-            ("0", L10n.string("createTask.audioQuality.best")),
-            ("320K", "320 kbps"),
-            ("256K", "256 kbps"),
-            ("192K", "192 kbps"),
-            ("128K", "128 kbps")
-        ]
+        // Computed so the label follows live language changes.
+        var aQualities: [(String, String)] {
+            [
+                ("0", L10n.string("createTask.audioQuality.best")),
+                ("320K", "320 kbps"),
+                ("256K", "256 kbps"),
+                ("192K", "192 kbps"),
+                ("128K", "128 kbps")
+            ]
+        }
 
         var body: some View {
             VStack(spacing: 0) {
@@ -1000,14 +1006,12 @@ struct MainView: View {
                     GroupBox(L10n.string("settings.language.section")) {
                         VStack(alignment: .leading, spacing: 12) {
                             Picker(L10n.string("settings.language.picker"), selection: Binding(
-                                get: { localization.selectedID },
+                                get: { localization.pickerSelectionID },
                                 set: { localization.select($0) }
                             )) {
                                 Text(L10n.string("settings.language.system")).tag("system")
                                 ForEach(localization.packs) { pack in
-                                    Text(pack.isBuiltIn
-                                         ? "\(pack.name)（\(L10n.string("settings.language.builtIn"))）"
-                                         : "\(pack.name)（\(pack.author) \(pack.version)）")
+                                    Text(localizationLabel(for: pack))
                                         .tag(pack.id)
                                 }
                             }
@@ -1029,7 +1033,7 @@ struct MainView: View {
                             ForEach(localization.externalPacks) { pack in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(pack.name)（\(pack.author) \(pack.version)）")
+                                        Text(localizationLabel(for: pack))
                                         let coverage = localization.coverage(for: pack)
                                         Text(L10n.string("settings.language.coverage", ["percent": .string(String(format: "%.0f%%", coverage * 100))]))
                                             .font(.caption)
@@ -1111,6 +1115,20 @@ struct MainView: View {
         }
 
 
+        private func localizationLabel(for pack: LanguagePack) -> String {
+            if pack.isBuiltIn {
+                return L10n.string("settings.language.builtInLabel", [
+                    "name": .string(pack.name),
+                    "label": .string(L10n.string("settings.language.builtIn"))
+                ])
+            }
+            return L10n.string("settings.language.externalLabel", [
+                "name": .string(pack.name),
+                "author": .string(pack.author),
+                "version": .string(pack.version)
+            ])
+        }
+
         private func importSummary(for pending: PendingLanguageImport) -> String {
             let pack = pending.report.pack
             let coverage = Int((pending.report.coverage * 100).rounded())
@@ -1118,9 +1136,7 @@ struct MainView: View {
                 "name": .string(pack?.name ?? ""), "author": .string(pack?.author ?? ""),
                 "version": .string(pack?.version ?? ""), "percent": .string("\(coverage)%")
             ])
-            if pending.report.coverage < 0.8 {
-                message += "\n" + L10n.string("languagePack.warning.lowCoverage")
-            }
+            // `report.warnings` already includes the low-coverage warning.
             if !pending.report.warnings.isEmpty {
                 message += "\n\n" + pending.report.warnings.joined(separator: "\n")
             }
@@ -1132,12 +1148,12 @@ struct MainView: View {
             panel.allowedContentTypes = [.json]
             panel.allowsMultipleSelection = false
             guard panel.runModal() == .OK, let url = panel.url else { return }
-            let report = localization.validateImport(at: url)
-            guard report.isAcceptable, report.pack != nil, let data = try? Data(contentsOf: url) else {
-                languageAlert = report.errors.joined(separator: "\n")
+            let result = localization.validateImport(at: url)
+            guard result.report.isAcceptable, result.report.pack != nil, let data = result.data else {
+                languageAlert = result.report.errors.joined(separator: "\n")
                 return
             }
-            pendingImport = PendingLanguageImport(report: report, data: data)
+            pendingImport = PendingLanguageImport(report: result.report, data: data)
         }
 
         private func installImported(_ pending: PendingLanguageImport, useNow: Bool) {
@@ -1238,172 +1254,4 @@ struct MainView: View {
         }
     }
 
-
-    struct ConverterView: View {
-        @State private var selectedFile: URL?
-        @State private var isDragging = false
-        @State private var outputFormat = "mp3"
-        @State private var status = ""
-
-        @EnvironmentObject var manager: DownloadManager
-
-        @State private var isProcessing = false
-        @State private var progress: Double = 0
-        @State private var logs = ""
-
-        let formats = ["mp3", "m4a", "wav", "mp4", "mkv"]
-
-        var body: some View {
-            VStack(spacing: 20) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 50))
-
-                Text(L10n.string("converter.title"))
-                    .font(.title)
-
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(
-                            isDragging ? Color.accentColor : Color.secondary.opacity(0.4),
-                            style: StrokeStyle(lineWidth: 2, dash: [8])
-                        )
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(isDragging ? Color.accentColor.opacity(0.1) : Color.clear)
-                        )
-
-                    VStack(spacing: 8) {
-                        Image(systemName: "arrow.down.doc")
-                            .font(.system(size: 30))
-
-                        Text(selectedFile?.lastPathComponent ?? L10n.string("converter.dropHint"))
-                            .foregroundColor(.secondary)
-
-                        Text(L10n.string("converter.orChoose"))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 140)
-                .onDrop(of: [.fileURL], isTargeted: $isDragging) { providers in
-                    guard let provider = providers.first else {
-                        return false
-                    }
-
-                    _ = provider.loadObject(ofClass: URL.self) { url, error in
-                        guard let url = url, error == nil else {
-                            return
-                        }
-
-                        DispatchQueue.main.async {
-                            selectedFile = url
-                            status = L10n.string("converter.selectedFile", ["name": .string(url.lastPathComponent)])
-                        }
-                    }
-
-                    return true
-                }
-
-                Button(L10n.string("common.chooseFile")) {
-                    let panel = NSOpenPanel()
-                    panel.canChooseFiles = true
-                    panel.canChooseDirectories = false
-                    if panel.runModal() == .OK {
-                        selectedFile = panel.url
-                        status = L10n.string("converter.selectedFile", ["name": .string(panel.url?.lastPathComponent ?? "")])
-                    }
-                }
-
-                Picker(L10n.string("converter.outputFormat"), selection: $outputFormat) {
-                    ForEach(formats, id: \.self) { format in
-                        Text(format.uppercased()).tag(format)
-                    }
-                }
-                .frame(width: 250)
-
-                Button(L10n.string("converter.start")) {
-                    startConversion()
-                }
-                .disabled(isProcessing || selectedFile == nil)
-                .buttonStyle(.borderedProminent)
-
-                if isProcessing {
-                    VStack(spacing: 8) {
-
-                        ProgressView(value: progress, total: 100)
-                            .progressViewStyle(.linear)
-
-                        HStack {
-                            Text(L10n.string("converter.converting"))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-
-                            Spacer()
-
-                            Text(String(format: "%.1f%%", progress))
-                                .font(.caption.monospacedDigit())
-                        }
-                    }
-                    .frame(width: 300)
-                }
-
-                Text(status.isEmpty ? L10n.string("converter.noFileSelected") : status)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle(L10n.string("sidebar.converter"))
-        }
-
-        private func startConversion() {
-            guard let file = selectedFile else {
-                status = L10n.string("converter.error.noFile")
-                return
-            }
-
-            isProcessing = true
-            progress = 0
-            status = L10n.string("converter.preparing")
-            logs = ""
-
-            Task {
-                do {
-
-                    let ffmpegPath = ToolManager.shared.resolvePath(for: .ffmpeg, userPath: manager.ffmpegPath) ?? manager.ffmpegPath
-                    let output = try await FFmpegService.convert(
-                        inputFile: file,
-                        outputFormat: outputFormat,
-                        ffmpegPath: ffmpegPath,
-
-                        progressHandler: { value in
-                            Task { @MainActor in
-                                progress = value
-                                status = L10n.string("converter.convertingPercent", ["percent": .string(String(format: "%.1f", value))])
-                            }
-                        },
-
-                        logHandler: { log in
-                            Task { @MainActor in
-                                logs += log
-                            }
-                        }
-                    )
-
-                    await MainActor.run {
-                        progress = 100
-                        isProcessing = false
-                        status = L10n.string("converter.success", ["name": .string(output.lastPathComponent)])
-                    }
-
-                } catch {
-
-                    await MainActor.run {
-                        isProcessing = false
-                        status = L10n.string("converter.failure", ["message": .string(error.localizedDescription)])
-                    }
-                }
-            }
-        }
-    }
 }

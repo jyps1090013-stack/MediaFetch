@@ -49,12 +49,12 @@
 			membershipExceptions = (
 				Resources/_locales/en/messages.json,
 				Resources/_locales/zh_TW/messages.json,
-				Resources/images/icon-128.png,
-				Resources/images/icon-256.png,
-				Resources/images/icon-48.png,
-				Resources/images/icon-512.png,
-				Resources/images/icon-96.png,
-				Resources/images/toolbar-icon.svg,
+				"Resources/images/icon-48.png",
+				"Resources/images/icon-96.png",
+				"Resources/images/icon-128.png",
+				"Resources/images/icon-256.png",
+				"Resources/images/icon-512.png",
+				"Resources/images/toolbar-icon.svg",
 			);
 			target = DD9A00032FFD500000000003 /* MediaFetchSafariExtension */;
 		};
